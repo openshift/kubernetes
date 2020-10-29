@@ -179,7 +179,8 @@ controller, and serviceaccounts controller.`,
 			if utilfeature.DefaultFeatureGate.Enabled(cmfeatures.ControllerManagerReleaseLeaderElectionLockOnExit) {
 				ctx = signals.SetupSignalContext()
 			}
-			return Run(ctx, c.Complete())
+			stopCh := server.SetupSignalHandler()
+			return Run(ctx, c.Complete(), stopCh)
 		},
 		Args: func(cmd *cobra.Command, args []string) error {
 			for _, arg := range args {
@@ -216,8 +217,9 @@ func ResyncPeriod(c *config.CompletedConfig) func() time.Duration {
 }
 
 // Run runs the KubeControllerManagerOptions.
-func Run(ctx context.Context, c *config.CompletedConfig) error {
+func Run(ctx context.Context, c *config.CompletedConfig, stopCh2 <-chan struct{}) error {
 	logger := klog.FromContext(ctx)
+	stopCh := mergeCh(ctx.Done(), stopCh2)
 
 	// To help debugging, immediately log version
 	logger.Info("Starting", "version", utilversion.Get())
@@ -461,20 +463,29 @@ func Run(ctx context.Context, c *config.CompletedConfig) error {
 					return run(ctx, controllerDescriptors, mainRun)
 				}),
 				OnStoppedLeading: func() {
-					logger.Error(nil, "leaderelection lost/stopped")
-					if recoveryEnabled {
-						// Keep running while the elector tries to recover the
-						// lease. The write gate holds controller writes back
-						// in the meantime, and leaderElectAndRun exits if the
-						// elector gives up.
-						return
-					}
-					if !utilfeature.DefaultFeatureGate.Enabled(cmfeatures.ControllerManagerReleaseLeaderElectionLockOnExit) {
-						klog.FlushAndExit(klog.ExitFlushTimeout, 1)
+					select {
+					case <-stopCh:
+						// We were asked to terminate. Exit 0.
+						klog.Info("Requested to terminate. Exiting.")
+						if !utilfeature.DefaultFeatureGate.Enabled(cmfeatures.ControllerManagerReleaseLeaderElectionLockOnExit) {
+							os.Exit(0)
+						}
+					default:
+						// We lost the lock.
+						logger.Error(nil, "leaderelection lost/stopped")
+						if recoveryEnabled {
+							// Keep running while the elector tries to recover the
+							// lease. The write gate holds controller writes back
+							// in the meantime, and leaderElectAndRun exits if the
+							// elector gives up.
+							return
+						}
+						if !utilfeature.DefaultFeatureGate.Enabled(cmfeatures.ControllerManagerReleaseLeaderElectionLockOnExit) {
+							klog.FlushAndExit(klog.ExitFlushTimeout, 1)
+						}
 					}
 				},
-			},
-			recoveryEnabled, mainRun)
+			}, recoveryEnabled, mainRun, stopCh)
 	})
 
 	// If Leader Migration is enabled, proceed to attempt the migration lock.
@@ -501,16 +512,25 @@ func Run(ctx context.Context, c *config.CompletedConfig) error {
 							return run(ctx, controllerDescriptors, migrationRun)
 						}),
 						OnStoppedLeading: func() {
-							logger.Error(nil, "migration leaderelection lost/stopped")
-							if recoveryEnabled {
-								return
-							}
-							if !utilfeature.DefaultFeatureGate.Enabled(cmfeatures.ControllerManagerReleaseLeaderElectionLockOnExit) {
-								klog.FlushAndExit(klog.ExitFlushTimeout, 1)
+							select {
+							case <-stopCh:
+								// We were asked to terminate. Exit 0.
+								klog.Info("Requested to terminate. Exiting.")
+								if !utilfeature.DefaultFeatureGate.Enabled(cmfeatures.ControllerManagerReleaseLeaderElectionLockOnExit) {
+									os.Exit(0)
+								}
+							default:
+								// We lost the lock.
+								logger.Error(nil, "migration leaderelection lost/stopped")
+      							if recoveryEnabled {
+									return
+								}
+								if !utilfeature.DefaultFeatureGate.Enabled(cmfeatures.ControllerManagerReleaseLeaderElectionLockOnExit) {
+									klog.FlushAndExit(klog.ExitFlushTimeout, 1)
+								}
 							}
 						},
-					},
-					recoveryEnabled, migrationRun)
+					}, recoveryEnabled, migrationRun, stopCh)
 			})
 
 		case <-ctx.Done():
@@ -1055,7 +1075,7 @@ func recoveryConfigFor(c *config.CompletedConfig) *leaderelection.RecoveryConfig
 
 // leaderElectAndRun runs the leader election, and runs the callbacks once the leader lease is acquired.
 // TODO: extract this function into staging/controller-manager
-func leaderElectAndRun(ctx context.Context, c *config.CompletedConfig, lockIdentity string, electionChecker *leaderelection.HealthzAdaptor, resourceLock string, leaseName string, callbacks leaderelection.LeaderCallbacks, recoveryEnabled bool, run *electionRun) {
+func leaderElectAndRun(ctx context.Context, c *config.CompletedConfig, lockIdentity string, electionChecker *leaderelection.HealthzAdaptor, resourceLock string, leaseName string, callbacks leaderelection.LeaderCallbacks, recoveryEnabled bool, run *electionRun, stopCh <-chan struct{}) {
 	logger := klog.FromContext(ctx)
 	rl, err := resourcelock.NewFromKubeconfig(resourceLock,
 		c.ComponentConfig.Generic.LeaderElection.ResourceNamespace,
@@ -1083,7 +1103,13 @@ func leaderElectAndRun(ctx context.Context, c *config.CompletedConfig, lockIdent
 		Coordinated:     utilfeature.DefaultFeatureGate.Enabled(kubefeatures.CoordinatedLeaderElection),
 	}
 	if !recoveryEnabled {
-		leaderelection.RunOrDie(ctx, lec)
+      	leCtx, cancel := context.WithCancel(ctx)
+	  	defer cancel()
+	  	go func() {
+	  		<-stopCh
+	  		cancel()
+	  	}()
+		leaderelection.RunOrDie(leCtx, lec)
 		return
 	}
 
