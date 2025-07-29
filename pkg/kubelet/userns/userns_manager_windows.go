@@ -25,7 +25,7 @@ import (
 
 type UsernsManager struct{}
 
-func MakeUserNsManager(kl userNsPodsManager) (*UsernsManager, error) {
+func MakeUserNsManager(userNsPodsManager, *int64) (*UsernsManager, error) {
 	return nil, nil
 }
 
