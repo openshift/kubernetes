@@ -104,6 +104,7 @@ func TestControllerNamesDeclaration(t *testing.T) {
 		names.RootCACertificatePublisherController,
 		names.ServiceServingSigner,
 		names.KubeAPIServerClusterTrustBundlePublisherController,
+		names.ServiceCACertificatePublisherController,
 		names.EphemeralVolumeController,
 		names.StorageVersionGarbageCollectorController,
 		names.ResourceClaimController,
