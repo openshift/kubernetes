@@ -67,6 +67,8 @@ type Extra struct {
 	DisablePodSubresources []string
 
 	InformerName *cache.InformerName
+
+	OpenShiftConfig string
 }
 
 // NewServerRunOptions creates and returns ServerRunOptions according to the given featureGate and effectiveVersion of the server binary to run.
@@ -164,6 +166,10 @@ func (s *ServerRunOptions) Flags() (fss cliflag.NamedFlagSets) {
 		"Comma-separated list of pod subresources to disable on the API server. "+
 		"Valid values are: "+strings.Join(sets.List(podregistry.DisableablePodSubresources()), ", ")+". "+
 		"Core lifecycle subresources ("+strings.Join(sets.List(podregistry.NonDisableablePodSubresources()), ", ")+") cannot be disabled.")
+
+	fs.StringVar(&s.OpenShiftConfig, "openshift-config", s.OpenShiftConfig, "config for openshift")
+	fs.MarkDeprecated("openshift-config", "to be removed")
+	fs.MarkHidden("openshift-config")
 
 	return fss
 }
