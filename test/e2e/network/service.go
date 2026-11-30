@@ -1344,6 +1344,12 @@ var _ = common.SIGDescribe("Services", func() {
 		framework.ExpectNoError(err)
 		execPod := e2epod.CreateExecPodOrFail(ctx, cs, ns, "execpod", nil)
 		err = jig.CheckServiceReachability(ctx, clusterIPService, execPod)
+		if err != nil {
+			// Snapshot the fixture before it is torn down. This records state
+			// only and classifies no cause; see logExternalIPFixtureDiagnostics
+			// for what is and is not recorded, and why.
+			logExternalIPFixtureDiagnostics(ctx, cs, ns, serviceName)
+		}
 		framework.ExpectNoError(err)
 	})
 
