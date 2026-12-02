@@ -1458,14 +1458,27 @@ done
 		err = podClient.Delete(ctx, podName, metav1.DeleteOptions{})
 		framework.ExpectNoError(err)
 
-		// Wait for pod to go unready
+		// Wait for pod to go unready.
+		//
+		// When this wait times out the Pod is already being torn down with the
+		// namespace, so nothing is left to read back and the failure says only
+		// "timeout to wait pod status ready". Keep the last Pod the informer
+		// delivered here, as a bounded set of sanitized status fields, and log
+		// it on failure. See container_probe_diagnostics.go: this records what
+		// the condition below was already given, so it reads nothing extra
+		// from the cluster and does not change what the condition decides.
+		readinessDiagnostics := &podReadinessDiagnosticRecorder{}
 		err = waitForPodStatusByInformer(ctx, f.ClientSet, f.Namespace.Name, podName, f.Timeouts.PodDelete, func(pod *v1.Pod) (bool, error) {
+			readinessDiagnostics.record(pod)
 			if !podutil.IsPodReady(pod) {
 				return true, nil
 			}
 			framework.Logf("pod %s/%s is still ready, waiting until is not ready", pod.Namespace, pod.Name)
 			return false, nil
 		})
+		if err != nil {
+			framework.Logf("%s", readinessDiagnostics.summary())
+		}
 		framework.ExpectNoError(err)
 
 		// Verify there are zero liveness failures since they are turned off
