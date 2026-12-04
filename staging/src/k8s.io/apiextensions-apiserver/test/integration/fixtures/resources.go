@@ -513,16 +513,34 @@ func isWatchCachePrimed(crd *apiextensionsv1.CustomResourceDefinition, dynamicCl
 
 // DeleteV1CustomResourceDefinition deletes a CRD and waits until it disappears from discovery.
 func DeleteV1CustomResourceDefinition(crd *apiextensionsv1.CustomResourceDefinition, apiExtensionsClient clientset.Interface) error {
+	deleteStart := time.Now()
 	if err := apiExtensionsClient.ApiextensionsV1().CustomResourceDefinitions().Delete(context.TODO(), crd.Name, metav1.DeleteOptions{}); err != nil {
-		return err
+		// A NotFound DELETE means there is nothing left to describe, and callers such as
+		// the garbage collector e2e tests treat it as success, so skip the extra read.
+		if errors.IsNotFound(err) {
+			return fmt.Errorf("deleting CustomResourceDefinition %s: DELETE request failed after %s: %w",
+				crd.Name, time.Since(deleteStart).Round(time.Millisecond), err)
+		}
+		return fmt.Errorf("deleting CustomResourceDefinition %s: DELETE request failed after %s; crd state from a separate read bounded at %s: %s: %w",
+			crd.Name, time.Since(deleteStart).Round(time.Millisecond), crdDiagnosticReadTimeout,
+			describeCRDAfterDeletionFailure(apiExtensionsClient, crd.Name), err)
 	}
 	for _, version := range servedV1Versions(crd) {
+		waitStart := time.Now()
+		// Record what the probes actually observed. The poll aborts on a probe error, and
+		// only a completed probe can support the claim that the resource is still served.
+		var lastProbeErr error
+		var observedServed bool
 		err := wait.PollUntilContextTimeout(context.Background(), 500*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
 			exists, err := existsInDiscoveryV1(crd, apiExtensionsClient, version)
+			lastProbeErr = err
+			observedServed = err == nil && exists
 			return !exists, err
 		})
 		if err != nil {
-			return err
+			return fmt.Errorf("deleting CustomResourceDefinition %s: %s; crd state from a separate read bounded at %s: %s: %w",
+				crd.Name, discoveryWaitPhase(crd.Spec.Group, version, time.Since(waitStart), lastProbeErr, observedServed),
+				crdDiagnosticReadTimeout, describeCRDAfterDeletionFailure(apiExtensionsClient, crd.Name), err)
 		}
 	}
 	return nil
