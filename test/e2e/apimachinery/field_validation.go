@@ -702,6 +702,9 @@ spec:
 
 		defer func() {
 			err = fixtures.DeleteV1CustomResourceDefinition(noxuDefinition, apiExtensionClient)
+			if err != nil {
+				logCRDDeletionDiagnostic(apiExtensionClient, noxuDefinition.Name)
+			}
 			framework.ExpectNoError(err, "deleting CustomResourceDefinition")
 		}()
 
