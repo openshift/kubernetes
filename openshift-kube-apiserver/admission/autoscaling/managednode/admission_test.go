@@ -85,9 +85,9 @@ func TestAdmit(t *testing.T) {
 }
 
 // TestWaitForReadyAdmitsWhenInformerSyncsSoon covers OCPBUGS-140676: while the
-// Infrastructure informer is initially unsynced, Validate should wait (via
-// admission.Handler WaitForReady) and admit once the informer syncs within the
-// ready timeout — including label-only updates and creates.
+// Infrastructure informer is initially unsynced, Validate should wait and admit
+// once the informer syncs within the ready timeout — including label-only
+// updates and creates.
 func TestWaitForReadyAdmitsWhenInformerSyncsSoon(t *testing.T) {
 	type tc struct {
 		name  string
@@ -134,7 +134,7 @@ func TestWaitForReadyAdmitsWhenInformerSyncsSoon(t *testing.T) {
 
 // TestWaitForReadyRejectsWhenInformerNeverSyncs ensures we do not fail open:
 // if the informer never becomes ready, Validate still returns Forbidden after
-// the admission ready timeout (~10s).
+// the readiness timeout (~10s).
 func TestWaitForReadyRejectsWhenInformerNeverSyncs(t *testing.T) {
 	m := newValidator(t, testClusterInfra(configv1.CPUPartitioningNone), func() bool { return false })
 	oldNode, newNode := labelOnlyUpdatePair(t)
@@ -153,9 +153,37 @@ func TestWaitForReadyRejectsWhenInformerNeverSyncs(t *testing.T) {
 	if !strings.Contains(err.Error(), unsyncedErrSubstring) {
 		t.Fatalf("expected error to contain %q, got: %v", unsyncedErrSubstring, err)
 	}
-	// WaitForReady times out at 10s; allow a little slack for scheduling.
+	// Readiness wait times out at 10s; allow a little slack for scheduling.
 	if elapsed < 9*time.Second {
-		t.Fatalf("expected WaitForReady to wait ~10s before Forbidden, elapsed %v", elapsed)
+		t.Fatalf("expected readiness wait ~10s before Forbidden, elapsed %v", elapsed)
+	}
+}
+
+// TestWaitForReadyStopsOnContextCancel ensures the readiness wait honors request
+// cancellation instead of blocking until the full readiness timeout.
+func TestWaitForReadyStopsOnContextCancel(t *testing.T) {
+	m := newValidator(t, testClusterInfra(configv1.CPUPartitioningNone), func() bool { return false })
+	oldNode, newNode := labelOnlyUpdatePair(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		cancel()
+	}()
+
+	start := time.Now()
+	err := m.Validate(ctx,
+		nodeAttributes(newNode, oldNode, newNode.Name, admission.Update, &metav1.UpdateOptions{}), nil)
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatalf("expected context cancellation error, got nil")
+	}
+	if err != context.Canceled {
+		t.Fatalf("expected context.Canceled, got: %v", err)
+	}
+	if elapsed >= 2*time.Second {
+		t.Fatalf("expected cancel to stop wait quickly, elapsed %v", elapsed)
 	}
 }
 
