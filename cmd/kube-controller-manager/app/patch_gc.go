@@ -30,6 +30,7 @@ func applyOpenShiftGCConfig(controllerManager *config.Config) error {
 		gcconfig.GroupResource{Group: "authorization.openshift.io", Resource: "rolebindings"},
 		// these resources contain security information in their names, and we don't need to track them
 		gcconfig.GroupResource{Group: "oauth.openshift.io", Resource: "oauthaccesstokens"},
+		gcconfig.GroupResource{Group: "oauth.openshift.io", Resource: "useroauthaccesstokens"},
 		gcconfig.GroupResource{Group: "oauth.openshift.io", Resource: "oauthauthorizetokens"},
 	)
 
