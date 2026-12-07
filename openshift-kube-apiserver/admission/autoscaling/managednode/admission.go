@@ -56,6 +56,7 @@ func (a *managedNodeValidate) SetExternalKubeClientSet(client kubernetes.Interfa
 func (a *managedNodeValidate) SetInfraInformer(informer configv1informer.InfrastructureInformer) {
 	a.infraConfigLister = informer.Lister()
 	a.infraConfigListSynced = informer.Informer().HasSynced
+	a.SetReadyFunc(informer.Informer().HasSynced)
 }
 
 func (a *managedNodeValidate) ValidateInitialization() error {
@@ -81,9 +82,9 @@ func (a *managedNodeValidate) Validate(ctx context.Context, attr admission.Attri
 		return admission.NewForbidden(attr, fmt.Errorf("unexpected object: %#v", attr.GetResource()))
 	}
 
-	// infraConfigListSynced is expected to be thread-safe since the underlying call is to the standard
-	// informer HasSynced() function which is thread-safe.
-	if !a.infraConfigListSynced() {
+	// Wait for the Infrastructure informer to sync (up to admission.Handler's ready timeout)
+	// instead of immediately rejecting Node writes during the short window after apiserver restart.
+	if !a.WaitForReady() {
 		return admission.NewForbidden(attr, fmt.Errorf("%s infra config cache not synchronized", PluginName))
 	}
 
