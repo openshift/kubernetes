@@ -288,7 +288,7 @@ func StartTestServer(t ktesting.TB, instanceOptions *TestServerInstanceOptions, 
 			SerialNumber: serial,
 			NotBefore:    proxySigningCert.NotBefore,
 			NotAfter:     tenThousandHoursLater,
-			KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+			KeyUsage:     x509.KeyUsageDigitalSignature,
 			ExtKeyUsage: []x509.ExtKeyUsage{
 				x509.ExtKeyUsageClientAuth,
 			},
