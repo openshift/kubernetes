@@ -521,7 +521,16 @@ func runVolumeTesterPod(ctx context.Context, client clientset.Interface, timeout
 	return clientPod, nil
 }
 
-func testVolumeContent(ctx context.Context, f *framework.Framework, pod *v1.Pod, containerName string, fsGroup *int64, fsType string, tests []Test) {
+// testVolumeContent checks the content of the volumes mounted into pod.
+//
+// contentProbe may be nil. When it is set it records how the filesystem
+// content read below ends. Nothing else here is tracked: the block-device
+// read and the fsGroup and fsType checks are out of scope for this record,
+// and the volume mode checks additionally run through helpers that always
+// exec in the pod's first container whatever containerName says, so a tracker
+// attached to them would attribute them to the wrong container.
+// See exec_diagnostics.go.
+func testVolumeContent(ctx context.Context, f *framework.Framework, pod *v1.Pod, containerName string, fsGroup *int64, fsType string, tests []Test, contentProbe *execProbeTracker) {
 	ginkgo.By("Checking that text file contents are perfect.")
 	for i, test := range tests {
 		if test.Mode == v1.PersistentVolumeBlock {
@@ -538,7 +547,10 @@ func testVolumeContent(ctx context.Context, f *framework.Framework, pod *v1.Pod,
 			// Filesystem: check content
 			fileName := fmt.Sprintf("/opt/%d/%s", i, test.File)
 			commands := GenerateReadFileCmd(fileName)
-			_, err := e2epodoutput.LookForStringInPodExecToContainer(pod.Namespace, pod.Name, containerName, commands, test.ExpectedContent, time.Minute)
+			err := contentProbe.track(func() error {
+				_, err := e2epodoutput.LookForStringInPodExecToContainer(pod.Namespace, pod.Name, containerName, commands, test.ExpectedContent, time.Minute)
+				return err
+			})
 			framework.ExpectNoError(err, "failed: finding the contents of the mounted file %s.", fileName)
 
 			// Check that a directory has been mounted
@@ -598,7 +610,8 @@ func testVolumeClient(ctx context.Context, f *framework.Framework, config TestCo
 		framework.ExpectNoError(e2epod.WaitForPodNotFoundInNamespace(ctx, f.ClientSet, clientPod.Name, clientPod.Namespace, timeouts.PodDelete))
 	}()
 
-	testVolumeContent(ctx, f, clientPod, "", fsGroup, fsType, tests)
+	// Untracked: this change is scoped to the ephemeral-container pass below.
+	testVolumeContent(ctx, f, clientPod, "", fsGroup, fsType, tests, nil)
 
 	ginkgo.By("Repeating the test on an ephemeral container (if enabled)")
 	ec := &v1.EphemeralContainer{
@@ -609,7 +622,15 @@ func testVolumeClient(ctx context.Context, f *framework.Framework, config TestCo
 	err = e2epod.NewPodClient(f).AddEphemeralContainerSync(ctx, clientPod, ec, timeouts.PodStart)
 	// The API server will return NotFound for the subresource when the feature is disabled
 	framework.ExpectNoError(err, "failed to add ephemeral container for re-test")
-	testVolumeContent(ctx, f, clientPod, ec.Name, fsGroup, fsType, tests)
+
+	// The content read below has no deadline of its own: the helper it calls
+	// bounds its retry loop, not an individual exec, so if one exec never
+	// returns this goroutine blocks and the deferred cleanup above never runs.
+	// The tracker records the pod and ephemeral container state from outside
+	// this goroutine, while they are still present. It changes nothing about
+	// the read itself.
+	contentProbe := newExecProbeTracker(f.ClientSet, clientPod.Namespace, clientPod.Name, ec.Name, config.Prefix)
+	testVolumeContent(ctx, f, clientPod, ec.Name, fsGroup, fsType, tests, contentProbe)
 }
 
 // InjectContent inserts index.html with given content into given volume. It does so by
@@ -652,7 +673,7 @@ func InjectContent(ctx context.Context, f *framework.Framework, config TestConfi
 
 	// Check that the data have been really written in this pod.
 	// This tests non-persistent volume types
-	testVolumeContent(ctx, f, injectorPod, "", fsGroup, fsType, tests)
+	testVolumeContent(ctx, f, injectorPod, "", fsGroup, fsType, tests, nil)
 }
 
 // generateWriteCmd is used by generateWriteBlockCmd and generateWriteFileCmd
