@@ -11,11 +11,12 @@ filters:
 
     # Approvers are limited to the team that manages rebases and pays the price for carries that are introduced
     approvers:
+    - benluddy
+    - bertinatto
     - deads2k
-    - sttts
-    - soltysh
-    - mfojtik
-    - tkashem
+    - jacobsee
+    - jerpeter1
+    - jubittajohn
 
   "^\\.go.(mod|sum)$":
     labels:
