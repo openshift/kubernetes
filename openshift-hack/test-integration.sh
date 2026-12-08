@@ -20,6 +20,11 @@ export KUBE_KEEP_VERBOSE_TEST_OUTPUT=y
 # here as well.
 # export KUBE_RACE=-race
 export KUBE_TEST_ARGS='-p 8'
+# Upstream's 600s default is tuned for 7 dedicated CPUs. On our shared CI nodes
+# the heavier 1.38 scheduler packages (e.g. scheduler/podgroup/*) land at ~600s.
+# TODO: raise the integration job's CPU request in openshift/release
+# (ci-operator/config/openshift/kubernetes) and drop this back to the default.
+export KUBE_TIMEOUT='--timeout=900s'
 export LOG_LEVEL=4
 export PATH
 

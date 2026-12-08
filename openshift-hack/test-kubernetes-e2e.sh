@@ -70,14 +70,26 @@ KUBE_E2E_TEST_ARGS="${KUBE_E2E_TEST_ARGS:-${DEFAULT_TEST_ARGS}}"
 # k8s-e2e.test, ginkgo, and k8s-tests-ext are expected to be in the path in
 # CI. Outside of CI, ensure k8s-e2e.test and ginkgo are built and
 # available in PATH.
+# In CI, use the kubectl packaged with the test binaries.
+KUBECTL=/usr/bin/kubectl-k8s-e2e
 if ! which k8s-e2e.test &> /dev/null; then
   make WHAT=vendor/github.com/onsi/ginkgo/v2/ginkgo
   make WHAT=openshift-hack/e2e/k8s-e2e.test
   make WHAT=openshift-hack/cmd/k8s-tests-ext
+  make WHAT=cmd/kubectl
   ROOT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.."; pwd -P)"
-  PATH="${ROOT_PATH}/_output/local/bin/$(go env GOHOSTOS)/$(go env GOARCH):${PATH}"
+  LOCAL_BIN="${ROOT_PATH}/_output/local/bin/$(go env GOHOSTOS)/$(go env GOARCH)"
+  PATH="${LOCAL_BIN}:${PATH}"
   export PATH
+  KUBECTL="${LOCAL_BIN}/kubectl"
 fi
+
+if [[ ! -x "${KUBECTL}" ]]; then
+  echo >&2 "Expected an executable kubectl at ${KUBECTL}"
+  exit 1
+fi
+printf 'Using kubectl: %s\n' "${KUBECTL}"
+"${KUBECTL}" version --client
 
 # Execute OpenShift prerequisites
 # Disable container security
@@ -89,8 +101,7 @@ test_report_dir="${ARTIFACTS:-/tmp/artifacts}"
 mkdir -p "${test_report_dir}"
 
 # Retrieve the hostname of the server to enable kubectl testing
-SERVER=
-SERVER="$( kubectl config view | grep server | head -n 1 | awk '{print $2}' )"
+SERVER="$( "${KUBECTL}" config view | grep server | head -n 1 | awk '{print $2}' )"
 
 # shellcheck disable=SC2086
 ginkgo \
@@ -99,6 +110,7 @@ ginkgo \
   --output-interceptor-mode=none \
   -nodes "${NODES}" -no-color ${KUBE_E2E_TEST_ARGS} \
   "$( which k8s-e2e.test )" -- \
+  -kubectl-path "${KUBECTL}" \
   -node-os-distro "custom" \
   -report-dir "${test_report_dir}" \
   -host "${SERVER}" \

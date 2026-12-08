@@ -55,24 +55,6 @@ func (topo *CPUTopology) CPUsPerCore() int {
 	return topo.NumCPUs / topo.NumCores
 }
 
-// CPUsPerSocket returns the number of logical CPUs are associated with
-// each socket.
-func (topo *CPUTopology) CPUsPerSocket() int {
-	if topo.NumSockets == 0 {
-		return 0
-	}
-	return topo.NumCPUs / topo.NumSockets
-}
-
-// CPUsPerUncore returns the number of logicial CPUs that are associated with
-// each UncoreCache
-func (topo *CPUTopology) CPUsPerUncore() int {
-	if topo.NumUncoreCache == 0 {
-		return 0
-	}
-	return topo.NumCPUs / topo.NumUncoreCache
-}
-
 // CPUCoreID returns the physical core ID which the given logical CPU
 // belongs to.
 func (topo *CPUTopology) CPUCoreID(cpu int) (int, error) {
@@ -121,8 +103,8 @@ type CPUInfo struct {
 // KeepOnly returns a new CPUDetails object with only the supplied cpus.
 func (d CPUDetails) KeepOnly(cpus cpuset.CPUSet) CPUDetails {
 	result := CPUDetails{}
-	for cpu, info := range d {
-		if cpus.Contains(cpu) {
+	for _, cpu := range cpus.UnsortedList() {
+		if info, ok := d[cpu]; ok {
 			result[cpu] = info
 		}
 	}
@@ -155,7 +137,7 @@ func (d CPUDetails) UncoreInNUMANodes(ids ...int) cpuset.CPUSet {
 // CoresNeededInUncoreCache returns either the full list of all available unique core IDs associated with the given
 // UnCoreCache IDs in this CPUDetails or subset that matches the ask.
 func (d CPUDetails) CoresNeededInUncoreCache(numCoresNeeded int, ids ...int) cpuset.CPUSet {
-	coreIDs := d.coresInUncoreCache(ids...)
+	coreIDs := d.CoresInUncoreCache(ids...)
 	if coreIDs.Size() <= numCoresNeeded {
 		return coreIDs
 	}
@@ -164,7 +146,7 @@ func (d CPUDetails) CoresNeededInUncoreCache(numCoresNeeded int, ids ...int) cpu
 }
 
 // Helper function that just gets the cores
-func (d CPUDetails) coresInUncoreCache(ids ...int) cpuset.CPUSet {
+func (d CPUDetails) CoresInUncoreCache(ids ...int) cpuset.CPUSet {
 	var coreIDs []int
 	for _, id := range ids {
 		for _, info := range d {
