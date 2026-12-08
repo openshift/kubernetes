@@ -20,7 +20,6 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/mldsa"
 	cryptorand "crypto/rand"
 	"crypto/rsa"
 	"fmt"
@@ -47,12 +46,10 @@ func KeyGeneratorFunc(algorithm *kubeletconfig.CertificateKeyAlgorithmType) func
 			return rsa.GenerateKey(cryptorand.Reader, 3072)
 		case kubeletconfig.CertificateKeyAlgorithmRSA4096:
 			return rsa.GenerateKey(cryptorand.Reader, 4096)
-		case kubeletconfig.CertificateKeyAlgorithmMLDSA44:
-			return mldsa.GenerateKey(mldsa.MLDSA44())
-		case kubeletconfig.CertificateKeyAlgorithmMLDSA65:
-			return mldsa.GenerateKey(mldsa.MLDSA65())
-		case kubeletconfig.CertificateKeyAlgorithmMLDSA87:
-			return mldsa.GenerateKey(mldsa.MLDSA87())
+		case kubeletconfig.CertificateKeyAlgorithmMLDSA44,
+			kubeletconfig.CertificateKeyAlgorithmMLDSA65,
+			kubeletconfig.CertificateKeyAlgorithmMLDSA87:
+			return generateMLDSAKey(algo)
 		default:
 			return nil, fmt.Errorf("unsupported key algorithm: %s", algo)
 		}

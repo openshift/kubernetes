@@ -21,7 +21,6 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/mldsa"
 	cryptorand "crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -114,17 +113,18 @@ func MarshalPrivateKeyToPEM(privateKey crypto.PrivateKey) ([]byte, error) {
 			Bytes: x509.MarshalPKCS1PrivateKey(t),
 		}
 		return pem.EncodeToMemory(block), nil
-	case *mldsa.PrivateKey:
-		derBytes, err := x509.MarshalPKCS8PrivateKey(t)
-		if err != nil {
-			return nil, err
-		}
-		block := &pem.Block{
-			Type:  PrivateKeyBlockType,
-			Bytes: derBytes,
-		}
-		return pem.EncodeToMemory(block), nil
 	default:
+		if isMLDSAPrivateKey(privateKey) {
+			derBytes, err := x509.MarshalPKCS8PrivateKey(t)
+			if err != nil {
+				return nil, err
+			}
+			block := &pem.Block{
+				Type:  PrivateKeyBlockType,
+				Bytes: derBytes,
+			}
+			return pem.EncodeToMemory(block), nil
+		}
 		return nil, fmt.Errorf("private key is not a recognized type: %T", privateKey)
 	}
 }
@@ -232,7 +232,7 @@ func ParsePublicKeysPEM(keyData []byte) ([]interface{}, error) {
 			continue
 		}
 		if privateKey, err := parseMLDSAPrivateKey(block.Bytes); err == nil {
-			keys = append(keys, privateKey.PublicKey())
+			keys = append(keys, privateKey.Public())
 			continue
 		}
 		if publicKey, err := parseMLDSAPublicKey(block.Bytes); err == nil {
@@ -341,7 +341,7 @@ func parseECPrivateKey(data []byte) (*ecdsa.PrivateKey, error) {
 }
 
 // parseMLDSAPublicKey parses a single ML-DSA public key from the provided data
-func parseMLDSAPublicKey(data []byte) (*mldsa.PublicKey, error) {
+func parseMLDSAPublicKey(data []byte) (crypto.PublicKey, error) {
 	var err error
 
 	// Parse the key
@@ -355,17 +355,15 @@ func parseMLDSAPublicKey(data []byte) (*mldsa.PublicKey, error) {
 	}
 
 	// Test if parsed key is an ML-DSA Public Key
-	var pubKey *mldsa.PublicKey
-	var ok bool
-	if pubKey, ok = parsedKey.(*mldsa.PublicKey); !ok {
+	if !isMLDSAPublicKey(parsedKey) {
 		return nil, fmt.Errorf("data doesn't contain valid ML-DSA Public Key")
 	}
 
-	return pubKey, nil
+	return parsedKey, nil
 }
 
 // parseMLDSAPrivateKey parses a single ML-DSA private key from the provided data
-func parseMLDSAPrivateKey(data []byte) (*mldsa.PrivateKey, error) {
+func parseMLDSAPrivateKey(data []byte) (crypto.Signer, error) {
 	var err error
 
 	// Parse the key
@@ -375,11 +373,9 @@ func parseMLDSAPrivateKey(data []byte) (*mldsa.PrivateKey, error) {
 	}
 
 	// Test if parsed key is an ML-DSA Private Key
-	var privKey *mldsa.PrivateKey
-	var ok bool
-	if privKey, ok = parsedKey.(*mldsa.PrivateKey); !ok {
+	if !isMLDSAPrivateKey(parsedKey) {
 		return nil, fmt.Errorf("data doesn't contain valid ML-DSA Private Key")
 	}
 
-	return privKey, nil
+	return parsedKey.(crypto.Signer), nil
 }

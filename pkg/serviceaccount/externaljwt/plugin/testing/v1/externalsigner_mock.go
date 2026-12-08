@@ -20,7 +20,6 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -171,9 +170,10 @@ func (m *MockSigner) signPayload(payload []byte) ([]byte, error) {
 		sBytesLeftPadded := leftPadBytes(s.Bytes(), keyBytes)
 
 		return append(rBytesLeftPadded, sBytesLeftPadded...), nil
-	case *mldsa.PrivateKey:
-		return key.Sign(nil, payload, nil)
 	default:
+		if isMLDSAPrivateKey(key) {
+			return key.(crypto.Signer).Sign(nil, payload, nil)
+		}
 		return nil, fmt.Errorf("unknown key type %T", key)
 	}
 }

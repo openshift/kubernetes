@@ -86,7 +86,7 @@ func ValidateKubeletServingCSR(req *x509.CertificateRequest, usages sets.String)
 		return fmt.Errorf("usages did not match %v", kubeletServingRequiredUsages.List())
 	}
 
-	if req.PublicKeyAlgorithm == x509.MLDSA {
+	if IsMLDSAPublicKeyAlgorithm(req.PublicKeyAlgorithm) {
 		err := ValidateMLDSAKeyUsages(usages)
 		if err != nil {
 			return fmt.Errorf("validating usages for ml-dsa key: %w", err)
@@ -141,7 +141,7 @@ func ValidateKubeletClientCSR(req *x509.CertificateRequest, usages sets.String) 
 		return fmt.Errorf("usages did not match %v", kubeletClientRequiredUsages.List())
 	}
 
-	if req.PublicKeyAlgorithm == x509.MLDSA {
+	if IsMLDSAPublicKeyAlgorithm(req.PublicKeyAlgorithm) {
 		err := ValidateMLDSAKeyUsages(usages)
 		if err != nil {
 			return fmt.Errorf("validating usages for ml-dsa key: %w", err)

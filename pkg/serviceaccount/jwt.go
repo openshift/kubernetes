@@ -21,7 +21,6 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
@@ -78,73 +77,28 @@ func JWTTokenGenerator(iss string, privateKey interface{}) (TokenGenerator, erro
 		if err != nil {
 			return nil, fmt.Errorf("could not generate signer for ECDSA keypair: %v", err)
 		}
-	case *mldsa.PrivateKey:
-		if !utilfeature.DefaultFeatureGate.Enabled(features.ServiceAccountTokenMLDSA) {
-			return nil, fmt.Errorf("*mldsa.PrivateKey support is not enabled, must be *rsa.PrivateKey, *ecdsa.PrivateKey, or jose.OpaqueSigner")
-		}
-		signer, err = signerFromMLDSAPrivateKey(pk)
-		if err != nil {
-			return nil, fmt.Errorf("could not generate signer for ML-DSA keypair: %w", err)
-		}
 	case jose.OpaqueSigner:
 		signer, err = signerFromOpaqueSigner(pk)
 		if err != nil {
 			return nil, fmt.Errorf("could not generate signer for OpaqueSigner: %v", err)
 		}
 	default:
-		return nil, fmt.Errorf("unknown private key type %T, must be *rsa.PrivateKey, *ecdsa.PrivateKey, or jose.OpaqueSigner", privateKey)
+		if !isMLDSAPrivateKey(privateKey) {
+			return nil, fmt.Errorf("unknown private key type %T, must be *rsa.PrivateKey, *ecdsa.PrivateKey, or jose.OpaqueSigner", privateKey)
+		}
+		if !utilfeature.DefaultFeatureGate.Enabled(features.ServiceAccountTokenMLDSA) {
+			return nil, fmt.Errorf("*mldsa.PrivateKey support is not enabled, must be *rsa.PrivateKey, *ecdsa.PrivateKey, or jose.OpaqueSigner")
+		}
+		signer, err = signerFromMLDSAPrivateKey(privateKey)
+		if err != nil {
+			return nil, fmt.Errorf("could not generate signer for ML-DSA keypair: %w", err)
+		}
 	}
 
 	return &jwtTokenGenerator{
 		iss:    iss,
 		signer: signer,
 	}, nil
-}
-
-func signerFromMLDSAPrivateKey(pk *mldsa.PrivateKey) (jose.Signer, error) {
-	keyID, err := keyIDFromPublicKey(pk.PublicKey())
-	if err != nil {
-		return nil, fmt.Errorf("getting key ID from public key: %w", err)
-	}
-
-	alg := ""
-	var joseAlg jose.SignatureAlgorithm
-
-	switch pk.PublicKey().Parameters() {
-	case mldsa.MLDSA44():
-		alg = string(jose.MLDSA44)
-		joseAlg = jose.MLDSA44
-	case mldsa.MLDSA65():
-		alg = string(jose.MLDSA65)
-		joseAlg = jose.MLDSA65
-	case mldsa.MLDSA87():
-		alg = string(jose.MLDSA87)
-		joseAlg = jose.MLDSA87
-	default:
-		return nil, fmt.Errorf("unknown ML-DSA key parameter: %v", pk.PublicKey().Parameters().String())
-	}
-
-	privateJWK := &jose.JSONWebKey{
-		Algorithm: alg,
-		Key:       pk,
-		KeyID:     keyID,
-		Use:       "sig",
-	}
-
-	signer, err := jose.NewSigner(
-		jose.SigningKey{
-			Algorithm: joseAlg,
-			Key:       privateJWK,
-		},
-		nil,
-	)
-
-	if err != nil {
-		return nil, fmt.Errorf("failed to create signer: %w", err)
-	}
-
-	return signer, nil
-
 }
 
 // keyIDFromPublicKey derives a key ID non-reversibly from a public key.

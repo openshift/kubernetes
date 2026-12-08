@@ -22,7 +22,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
-	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
@@ -244,7 +243,7 @@ func validateCertificateSigningRequest(csr *certificates.CertificateSigningReque
 	//     - keyAgreement
 	//     - encipherOnly
 	//     - decipherOnly
-	if certReq != nil && certReq.PublicKeyAlgorithm == x509.MLDSA {
+	if certReq != nil && certificates.IsMLDSAPublicKeyAlgorithm(certReq.PublicKeyAlgorithm) {
 		if opts.allowMLDSASignedRequests {
 			hasAtLeastOneRequired := false
 			for i, usage := range csr.Spec.Usages {
@@ -545,7 +544,7 @@ func allowMLDSASignedRequests(oldCSR *certificates.CertificateSigningRequest) bo
 			return false
 		}
 
-		if cr.PublicKeyAlgorithm == x509.MLDSA {
+		if certificates.IsMLDSAPublicKeyAlgorithm(cr.PublicKeyAlgorithm) {
 			return true
 		}
 	}
@@ -831,15 +830,15 @@ func validateStubPKCS10Request(req *certificates.PodCertificateRequest) field.Er
 			allErrors = append(allErrors, field.Invalid(pkcs10ReqPath, fmt.Sprintf("%d-bit modulus", pkcs10Pub.Size()*8), "RSA keys must have modulus size 3072 or 4096"))
 			return allErrors
 		}
-	case *mldsa.PublicKey:
-		keyParam := pkcs10Pub.Parameters().String()
-		if keyParam != mldsa.MLDSA44().String() && keyParam != mldsa.MLDSA65().String() && keyParam != mldsa.MLDSA87().String() {
-			allErrors = append(allErrors, field.Invalid(pkcs10ReqPath, fmt.Sprintf("key parameters %q", keyParam), fmt.Sprintf("ML-DSA keys must have key parameters of %s, %s, or %s", mldsa.MLDSA44().String(), mldsa.MLDSA65().String(), mldsa.MLDSA87().String())))
+	default:
+		mldsaErrs, isMLDSA := validateMLDSAStubPublicKey(pkcs10Req.PublicKey)
+		if !isMLDSA {
+			allErrors = append(allErrors, field.Invalid(pkcs10ReqPath, field.OmitValueType{}, "unknown public key type; supported types are Ed25519, ECDSA, RSA, and ML-DSA"))
 			return allErrors
 		}
-	default:
-		allErrors = append(allErrors, field.Invalid(pkcs10ReqPath, field.OmitValueType{}, "unknown public key type; supported types are Ed25519, ECDSA, RSA, and ML-DSA"))
-		return allErrors
+		if len(mldsaErrs) > 0 {
+			return append(allErrors, mldsaErrs...)
+		}
 	}
 
 	// We explicitly do not validate the contents of the stub CSR.  Kubelet
@@ -1020,8 +1019,8 @@ func ValidatePodCertificateRequestStatusUpdate(newReq, oldReq *certificates.PodC
 				allErrors = append(allErrors, field.Invalid(certChainPath, newReq.Status.CertificateChain, "leaf certificate was not issued to the requested public key"))
 				return allErrors
 			}
-		case *mldsa.PublicKey:
-			if !wantPK.Equal(leafCert.PublicKey) {
+		default:
+			if equal, isMLDSA := mldsaPublicKeyEqual(wantPK, leafCert.PublicKey); isMLDSA && !equal {
 				allErrors = append(allErrors, field.Invalid(certChainPath, newReq.Status.CertificateChain, "leaf certificate was not issued to the requested public key"))
 				return allErrors
 			}

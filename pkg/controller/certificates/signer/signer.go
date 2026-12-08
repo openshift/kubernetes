@@ -302,7 +302,7 @@ func validAPIServerClientUsages(req *x509.CertificateRequest, usages []capi.KeyU
 		return fmt.Errorf("missing required usage for client certificate: %s", capi.UsageClientAuth)
 	}
 
-	if req.PublicKeyAlgorithm == x509.MLDSA {
+	if capihelper.IsMLDSAPublicKeyAlgorithm(req.PublicKeyAlgorithm) {
 		err := capihelper.ValidateMLDSAKeyUsages(usagesToSet(usages))
 		if err != nil {
 			return fmt.Errorf("validating usages for ml-dsa key: %w", err)

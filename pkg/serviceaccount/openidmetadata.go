@@ -21,7 +21,6 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/mldsa"
 	"crypto/rsa"
 	"encoding/json"
 	"fmt"
@@ -332,24 +331,15 @@ func algorithmFromPublicKey(publicKey crypto.PublicKey) (jose.SignatureAlgorithm
 		default:
 			return "", fmt.Errorf("unknown private key curve, must be 256, 384, or 521")
 		}
-	case *mldsa.PublicKey:
-		if !utilfeature.DefaultFeatureGate.Enabled(features.ServiceAccountTokenMLDSA) {
-			return "", fmt.Errorf("*mldsa.PrivateKey support is not enabled, must be *rsa.PrivateKey, *ecdsa.PrivateKey, or jose.OpaqueSigner")
-		}
-
-		switch pk.Parameters() {
-		case mldsa.MLDSA44():
-			return jose.MLDSA44, nil
-		case mldsa.MLDSA65():
-			return jose.MLDSA65, nil
-		case mldsa.MLDSA87():
-			return jose.MLDSA87, nil
-		default:
-			return "", fmt.Errorf("unknown ml-dsa key parameters, must be ML-DSA-44, ML-DSA-65, or ML-DSA-87")
-		}
 	case jose.OpaqueSigner:
 		return jose.SignatureAlgorithm(pk.Public().Algorithm), nil
 	default:
-		return "", fmt.Errorf("unknown public key type, must be *rsa.PublicKey, *ecdsa.PublicKey, or jose.OpaqueSigner")
+		if !isMLDSAPublicKey(publicKey) {
+			return "", fmt.Errorf("unknown public key type, must be *rsa.PublicKey, *ecdsa.PublicKey, or jose.OpaqueSigner")
+		}
+		if !utilfeature.DefaultFeatureGate.Enabled(features.ServiceAccountTokenMLDSA) {
+			return "", fmt.Errorf("*mldsa.PrivateKey support is not enabled, must be *rsa.PrivateKey, *ecdsa.PrivateKey, or jose.OpaqueSigner")
+		}
+		return algorithmFromMLDSAPublicKey(publicKey)
 	}
 }
