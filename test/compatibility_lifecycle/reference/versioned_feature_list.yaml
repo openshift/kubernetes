@@ -126,12 +126,12 @@
   - default: false
     lockToDefault: false
     preRelease: Beta
-    version: "1.38"
+    version: "1.37"
   - default: true
     lockToDefault: false
     preRelease: Beta
-    version: "1.38"
-    minCompatibilityVersion: "1.38"
+    version: "1.37"
+    minCompatibilityVersion: "1.37"
 - name: ChangeContainerStatusOnKubeletRestart
   versionedSpecs:
   - default: true
@@ -1534,12 +1534,12 @@
   - default: false
     lockToDefault: false
     preRelease: Beta
-    version: "1.38"
+    version: "1.37"
   - default: true
     lockToDefault: false
     preRelease: Beta
-    version: "1.38"
-    minCompatibilityVersion: "1.38"
+    version: "1.37"
+    minCompatibilityVersion: "1.37"
 - name: PodCertificateRequest
   versionedSpecs:
   - default: false
@@ -1966,6 +1966,17 @@
     lockToDefault: true
     preRelease: GA
     version: "1.32"
+- name: ServiceAccountTokenMLDSA
+  versionedSpecs:
+  - default: false
+    lockToDefault: false
+    preRelease: Beta
+    version: "1.37"
+  - default: true
+    lockToDefault: false
+    preRelease: Beta
+    version: "1.37"
+    minCompatibilityVersion: "1.37"
 - name: ServiceAccountTokenNodeBinding
   versionedSpecs:
   - default: false
@@ -2008,17 +2019,6 @@
     lockToDefault: true
     preRelease: GA
     version: "1.32"
-- name: ServiceAccountTokenMLDSA
-  versionedSpecs:
-  - default: false
-    lockToDefault: false
-    preRelease: Beta
-    version: "1.38"
-  - default: true
-    lockToDefault: false
-    preRelease: Beta
-    version: "1.38"
-    minCompatibilityVersion: "1.38"
 - name: ServiceCIDRStatusFieldWiping
   versionedSpecs:
   - default: false
