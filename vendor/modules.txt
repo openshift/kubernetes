@@ -544,7 +544,7 @@ github.com/openshift/api/security
 github.com/openshift/api/security/v1
 github.com/openshift/api/template/v1
 github.com/openshift/api/user/v1
-# github.com/openshift/apiserver-library-go v0.0.0-20261206013200-b3d40ef5af18 => github.com/jacobsee/apiserver-library-go v0.0.0-20261206013200-b3d40ef5af18
+# github.com/openshift/apiserver-library-go v0.0.0-20261208070549-1710c31469e8 => github.com/jacobsee/apiserver-library-go v0.0.0-20261208070549-1710c31469e8
 ## explicit; go 1.27.0
 github.com/openshift/apiserver-library-go/pkg/admission/imagepolicy
 github.com/openshift/apiserver-library-go/pkg/admission/imagepolicy/apis/imagepolicy/v1
@@ -1360,11 +1360,11 @@ gopkg.in/yaml.v2
 ## explicit; go 1.27.0
 # k8s.io/component-helpers v0.0.0 => ./staging/src/k8s.io/component-helpers
 ## explicit; go 1.27.0
-# k8s.io/component-helpers v0.38.0-alpha.3 => ./staging/src/k8s.io/component-helpers
+# k8s.io/component-helpers v0.38.0-rc.0 => ./staging/src/k8s.io/component-helpers
 ## explicit; go 1.27.0
 # k8s.io/controller-manager v0.0.0 => ./staging/src/k8s.io/controller-manager
 ## explicit; go 1.27.0
-# k8s.io/controller-manager v0.32.1 => ./staging/src/k8s.io/controller-manager
+# k8s.io/controller-manager v0.38.0-rc.0 => ./staging/src/k8s.io/controller-manager
 ## explicit; go 1.27.0
 # k8s.io/cri-api v0.0.0 => ./staging/src/k8s.io/cri-api
 ## explicit; go 1.26.0
@@ -1376,7 +1376,7 @@ gopkg.in/yaml.v2
 ## explicit; go 1.27.0
 # k8s.io/dynamic-resource-allocation v0.0.0 => ./staging/src/k8s.io/dynamic-resource-allocation
 ## explicit; go 1.27.0
-# k8s.io/dynamic-resource-allocation v0.38.0-alpha.3 => ./staging/src/k8s.io/dynamic-resource-allocation
+# k8s.io/dynamic-resource-allocation v0.38.0-rc.0 => ./staging/src/k8s.io/dynamic-resource-allocation
 ## explicit; go 1.27.0
 # k8s.io/endpointslice v0.0.0 => ./staging/src/k8s.io/endpointslice
 ## explicit; go 1.27.0
@@ -1609,6 +1609,6 @@ sigs.k8s.io/yaml/kyaml
 tags.cncf.io/container-device-interface/specs-go
 # github.com/onsi/ginkgo/v2 => github.com/jacobsee/onsi-ginkgo/v2 v2.0.0-20261202222146-63fe8714244b
 # github.com/openshift/api => github.com/jacobsee/openshift-api v0.0.0-20261206012634-f5f963afb4da
-# github.com/openshift/apiserver-library-go => github.com/jacobsee/apiserver-library-go v0.0.0-20261206013200-b3d40ef5af18
+# github.com/openshift/apiserver-library-go => github.com/jacobsee/apiserver-library-go v0.0.0-20261208070549-1710c31469e8
 # github.com/openshift/client-go => github.com/jacobsee/client-go v0.0.0-20261206012949-e2d2a8d426f0
 # github.com/openshift/library-go => github.com/jacobsee/library-go v0.0.0-20261206013053-5a5f1f14276b

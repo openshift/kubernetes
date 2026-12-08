@@ -47,7 +47,7 @@ require (
 	github.com/opencontainers/selinux v1.15.1
 	github.com/openshift-eng/openshift-tests-extension v0.0.0-20261026111431-8782e72e5a1f
 	github.com/openshift/api v0.0.0-20261206012634-f5f963afb4da
-	github.com/openshift/apiserver-library-go v0.0.0-20261206013200-b3d40ef5af18
+	github.com/openshift/apiserver-library-go v0.0.0-20261208070549-1710c31469e8
 	github.com/openshift/client-go v0.0.0-20261206012949-e2d2a8d426f0
 	github.com/openshift/library-go v0.0.0-20261206013053-5a5f1f14276b
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
@@ -100,13 +100,13 @@ require (
 	k8s.io/cluster-bootstrap v0.0.0
 	k8s.io/code-generator v0.38.0-rc.0
 	k8s.io/component-base v0.38.0-rc.0
-	k8s.io/component-helpers v0.38.0-alpha.3
-	k8s.io/controller-manager v0.32.1
+	k8s.io/component-helpers v0.38.0-rc.0
+	k8s.io/controller-manager v0.38.0-rc.0
 	k8s.io/cri-api v0.0.0
 	k8s.io/cri-client v0.0.0
 	k8s.io/cri-streaming v0.0.0
 	k8s.io/csi-translation-lib v0.0.0
-	k8s.io/dynamic-resource-allocation v0.38.0-alpha.3
+	k8s.io/dynamic-resource-allocation v0.38.0-rc.0
 	k8s.io/endpointslice v0.0.0
 	k8s.io/externaljwt v0.0.0
 	k8s.io/klog/v2 v2.140.0
@@ -231,7 +231,7 @@ require (
 replace (
 	github.com/onsi/ginkgo/v2 => github.com/jacobsee/onsi-ginkgo/v2 v2.0.0-20261202222146-63fe8714244b
 	github.com/openshift/api => github.com/jacobsee/openshift-api v0.0.0-20261206012634-f5f963afb4da
-	github.com/openshift/apiserver-library-go => github.com/jacobsee/apiserver-library-go v0.0.0-20261206013200-b3d40ef5af18
+	github.com/openshift/apiserver-library-go => github.com/jacobsee/apiserver-library-go v0.0.0-20261208070549-1710c31469e8
 	github.com/openshift/client-go => github.com/jacobsee/client-go v0.0.0-20261206012949-e2d2a8d426f0
 	github.com/openshift/library-go => github.com/jacobsee/library-go v0.0.0-20261206013053-5a5f1f14276b
 	k8s.io/api => ./staging/src/k8s.io/api

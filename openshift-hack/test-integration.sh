@@ -20,6 +20,12 @@ export KUBE_KEEP_VERBOSE_TEST_OUTPUT=y
 # here as well.
 # export KUBE_RACE=-race
 export KUBE_TEST_ARGS='-p 8'
+# The upstream-inherited default per-package test timeout in
+# hack/make-rules/test-integration.sh is 600s (-timeout=600s). The 1.38 test
+# tree grew the scheduler integration suites substantially (podgroup/TAS/NDF);
+# two packages (scheduler/filters, scheduler/podgroup/topology_aware_scheduling)
+# now run right at ~596s and cross the cap, failing the job. Give them headroom.
+export KUBE_TIMEOUT='-timeout=1200s'
 export LOG_LEVEL=4
 export PATH
 
