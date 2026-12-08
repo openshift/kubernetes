@@ -27,11 +27,13 @@ import (
 	"net/url"
 	"sync/atomic"
 
-	jose "gopkg.in/go-jose/go-jose.v2"
+	jose "github.com/go-jose/go-jose/v4"
 
 	"k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/apimachinery/pkg/util/sets"
+	utilfeature "k8s.io/apiserver/pkg/util/feature"
 	"k8s.io/klog/v2"
+	"k8s.io/kubernetes/pkg/features"
 )
 
 const (
@@ -66,15 +68,18 @@ type openidConfig struct {
 func (p *openidConfigProvider) GetConfigJSON() ([]byte, int) {
 	return p.config.Load().configJSON, p.pubKeyGetter.GetCacheAgeMaxSeconds()
 }
+
 func (p *openidConfigProvider) GetKeysetJSON() ([]byte, int) {
 	return p.config.Load().keysetJSON, p.pubKeyGetter.GetCacheAgeMaxSeconds()
 }
+
 func (p *openidConfigProvider) Enqueue() {
 	err := p.Update()
 	if err != nil {
 		klog.ErrorS(err, "failed to update openid config metadata")
 	}
 }
+
 func (p *openidConfigProvider) Update() error {
 	pubKeys := []PublicKey{}
 
@@ -329,6 +334,12 @@ func algorithmFromPublicKey(publicKey crypto.PublicKey) (jose.SignatureAlgorithm
 	case jose.OpaqueSigner:
 		return jose.SignatureAlgorithm(pk.Public().Algorithm), nil
 	default:
-		return "", fmt.Errorf("unknown public key type, must be *rsa.PublicKey, *ecdsa.PublicKey, or jose.OpaqueSigner")
+		if !isMLDSAPublicKey(publicKey) {
+			return "", fmt.Errorf("unknown public key type, must be *rsa.PublicKey, *ecdsa.PublicKey, or jose.OpaqueSigner")
+		}
+		if !utilfeature.DefaultFeatureGate.Enabled(features.ServiceAccountTokenMLDSA) {
+			return "", fmt.Errorf("*mldsa.PrivateKey support is not enabled, must be *rsa.PrivateKey, *ecdsa.PrivateKey, or jose.OpaqueSigner")
+		}
+		return algorithmFromMLDSAPublicKey(publicKey)
 	}
 }

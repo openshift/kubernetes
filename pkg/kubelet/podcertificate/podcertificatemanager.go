@@ -911,6 +911,12 @@ func generateKeyAndProof(keyType string) (crypto.PrivateKey, []byte, error) {
 			return nil, nil, fmt.Errorf("while generating Ed25519 key: %w", err)
 		}
 		privKey = priv
+	case "MLDSA44", "MLDSA65", "MLDSA87":
+		priv, err := generateMLDSAKey(keyType)
+		if err != nil {
+			return nil, nil, fmt.Errorf("while generating %s key: %w", keyType, err)
+		}
+		privKey = priv
 	default:
 		return nil, nil, fmt.Errorf("unknown key type %q", keyType)
 	}

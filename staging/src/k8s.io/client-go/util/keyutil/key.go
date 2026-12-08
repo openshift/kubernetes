@@ -93,8 +93,8 @@ func LoadOrGenerateKeyFile(keyPath string) (data []byte, wasGenerated bool, err 
 	return generatedData, true, nil
 }
 
-// MarshalPrivateKeyToPEM converts a known private key type of RSA or ECDSA to
-// a PEM encoded block or returns an error.
+// MarshalPrivateKeyToPEM converts a known private key type of RSA, ECDSA or
+// ML-DSA to a PEM encoded block or returns an error.
 func MarshalPrivateKeyToPEM(privateKey crypto.PrivateKey) ([]byte, error) {
 	switch t := privateKey.(type) {
 	case *ecdsa.PrivateKey:
@@ -114,6 +114,17 @@ func MarshalPrivateKeyToPEM(privateKey crypto.PrivateKey) ([]byte, error) {
 		}
 		return pem.EncodeToMemory(block), nil
 	default:
+		if isMLDSAPrivateKey(privateKey) {
+			derBytes, err := x509.MarshalPKCS8PrivateKey(t)
+			if err != nil {
+				return nil, err
+			}
+			block := &pem.Block{
+				Type:  PrivateKeyBlockType,
+				Bytes: derBytes,
+			}
+			return pem.EncodeToMemory(block), nil
+		}
 		return nil, fmt.Errorf("private key is not a recognized type: %T", privateKey)
 	}
 }
@@ -177,7 +188,7 @@ func ParsePrivateKeyPEM(keyData []byte) (interface{}, error) {
 				return key, nil
 			}
 		case PrivateKeyBlockType:
-			// RSA or ECDSA Private Key in unencrypted PKCS#8 format
+			// RSA, ECDSA or ML-DSA Private Key in unencrypted PKCS#8 format
 			if key, err := x509.ParsePKCS8PrivateKey(privateKeyPemBlock.Bytes); err == nil {
 				return key, nil
 			}
@@ -188,10 +199,10 @@ func ParsePrivateKeyPEM(keyData []byte) (interface{}, error) {
 	}
 
 	// we read all the PEM blocks and didn't recognize one
-	return nil, fmt.Errorf("data does not contain a valid RSA or ECDSA private key")
+	return nil, fmt.Errorf("data does not contain a valid RSA, ECDSA or ML-DSA private key")
 }
 
-// ParsePublicKeysPEM is a helper function for reading an array of rsa.PublicKey or ecdsa.PublicKey from a PEM-encoded byte array.
+// ParsePublicKeysPEM is a helper function for reading an array of rsa.PublicKey, ecdsa.PublicKey or mldsa.PublicKey from a PEM-encoded byte array.
 // Reads public keys from both public and private key files.
 func ParsePublicKeysPEM(keyData []byte) ([]interface{}, error) {
 	var block *pem.Block
@@ -220,13 +231,21 @@ func ParsePublicKeysPEM(keyData []byte) ([]interface{}, error) {
 			keys = append(keys, publicKey)
 			continue
 		}
+		if privateKey, err := parseMLDSAPrivateKey(block.Bytes); err == nil {
+			keys = append(keys, privateKey.Public())
+			continue
+		}
+		if publicKey, err := parseMLDSAPublicKey(block.Bytes); err == nil {
+			keys = append(keys, publicKey)
+			continue
+		}
 
 		// tolerate non-key PEM blocks for backwards compatibility
 		// originally, only the first PEM block was parsed and expected to be a key block
 	}
 
 	if len(keys) == 0 {
-		return nil, fmt.Errorf("data does not contain any valid RSA or ECDSA public keys")
+		return nil, fmt.Errorf("data does not contain any valid RSA, ECDSA or ML-DSA public keys")
 	}
 	return keys, nil
 }
@@ -319,4 +338,44 @@ func parseECPrivateKey(data []byte) (*ecdsa.PrivateKey, error) {
 	}
 
 	return privKey, nil
+}
+
+// parseMLDSAPublicKey parses a single ML-DSA public key from the provided data
+func parseMLDSAPublicKey(data []byte) (crypto.PublicKey, error) {
+	var err error
+
+	// Parse the key
+	var parsedKey interface{}
+	if parsedKey, err = x509.ParsePKIXPublicKey(data); err != nil {
+		if cert, err := x509.ParseCertificate(data); err == nil {
+			parsedKey = cert.PublicKey
+		} else {
+			return nil, err
+		}
+	}
+
+	// Test if parsed key is an ML-DSA Public Key
+	if !isMLDSAPublicKey(parsedKey) {
+		return nil, fmt.Errorf("data doesn't contain valid ML-DSA Public Key")
+	}
+
+	return parsedKey, nil
+}
+
+// parseMLDSAPrivateKey parses a single ML-DSA private key from the provided data
+func parseMLDSAPrivateKey(data []byte) (crypto.Signer, error) {
+	var err error
+
+	// Parse the key
+	var parsedKey interface{}
+	if parsedKey, err = x509.ParsePKCS8PrivateKey(data); err != nil {
+		return nil, err
+	}
+
+	// Test if parsed key is an ML-DSA Private Key
+	if !isMLDSAPrivateKey(parsedKey) {
+		return nil, fmt.Errorf("data doesn't contain valid ML-DSA Private Key")
+	}
+
+	return parsedKey.(crypto.Signer), nil
 }

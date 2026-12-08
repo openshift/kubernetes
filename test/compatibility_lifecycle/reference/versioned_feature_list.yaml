@@ -121,6 +121,17 @@
     lockToDefault: false
     preRelease: Alpha
     version: "1.32"
+- name: CertificateSigningRequestMLDSA
+  versionedSpecs:
+  - default: false
+    lockToDefault: false
+    preRelease: Beta
+    version: "1.37"
+  - default: true
+    lockToDefault: false
+    preRelease: Beta
+    version: "1.37"
+    minCompatibilityVersion: "1.37"
 - name: ChangeContainerStatusOnKubeletRestart
   versionedSpecs:
   - default: true
@@ -1518,6 +1529,17 @@
     lockToDefault: false
     preRelease: Beta
     version: "1.37"
+- name: PodCertificateMLDSA
+  versionedSpecs:
+  - default: false
+    lockToDefault: false
+    preRelease: Beta
+    version: "1.37"
+  - default: true
+    lockToDefault: false
+    preRelease: Beta
+    version: "1.37"
+    minCompatibilityVersion: "1.37"
 - name: PodCertificateRequest
   versionedSpecs:
   - default: false
@@ -1944,6 +1966,17 @@
     lockToDefault: true
     preRelease: GA
     version: "1.32"
+- name: ServiceAccountTokenMLDSA
+  versionedSpecs:
+  - default: false
+    lockToDefault: false
+    preRelease: Beta
+    version: "1.37"
+  - default: true
+    lockToDefault: false
+    preRelease: Beta
+    version: "1.37"
+    minCompatibilityVersion: "1.37"
 - name: ServiceAccountTokenNodeBinding
   versionedSpecs:
   - default: false
