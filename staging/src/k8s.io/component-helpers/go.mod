@@ -9,9 +9,9 @@ godebug default=go1.27
 require (
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/go-jose/go-jose/v4 v4.1.9
-	k8s.io/api v0.38.0-rc.0
-	k8s.io/apimachinery v0.38.0-rc.0
-	k8s.io/client-go v0.38.0-rc.0
+	k8s.io/api v0.0.0
+	k8s.io/apimachinery v0.0.0
+	k8s.io/client-go v0.0.0
 	k8s.io/klog/v2 v2.140.0
 	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3
 )
