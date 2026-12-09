@@ -56,6 +56,7 @@ import (
 	generatedopenapi "k8s.io/kubernetes/pkg/generated/openapi"
 	"k8s.io/kubernetes/test/e2e/invariants/metrics"
 	"k8s.io/kubernetes/test/utils"
+	"k8s.io/kubernetes/test/utils/integrationdiag"
 )
 
 // This key is for testing purposes only and is not considered secure.
@@ -91,6 +92,8 @@ type TearDownFunc func()
 //   - TearDownFunc gets called (blocks until shutdown is complete)
 //   - the test ends and cleanup starts
 func StartTestServer(ctx context.Context, t utils.TB, setup TestServerSetup) (client.Interface, *rest.Config, TearDownFunc) {
+	diagStart := time.Now()
+	integrationdiag.Phase(t, "apiserver-start", time.Time{})
 	// This code manages the lifecycle of ctx itself, via the explicit
 	// cancel call in tearDown below. It must not get canceled
 	// automatically once the test ends because TearDownFn still needs a
@@ -243,6 +246,7 @@ func StartTestServer(ctx context.Context, t utils.TB, setup TestServerSetup) (cl
 			errCh <- err
 		}
 	}()
+	integrationdiag.Phase(t, "apiserver-run-started", diagStart)
 
 	// Adjust the loopback config for external use (external server name and CA)
 	kubeAPIServerClientConfig := rest.CopyConfig(kubeAPIServerConfig.ControlPlane.Generic.LoopbackClientConfig)
@@ -251,6 +255,7 @@ func StartTestServer(ctx context.Context, t utils.TB, setup TestServerSetup) (cl
 	kubeAPIServerClientConfig.ServerName = ""
 
 	// Allow slow CI workers enough time to finish post-start hooks and create the bootstrap namespaces.
+	healthAttempts, healthOK := 0, false
 	err = wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, time.Minute, true, func(ctx context.Context) (done bool, err error) {
 		select {
 		case err := <-errCh:
@@ -258,6 +263,7 @@ func StartTestServer(ctx context.Context, t utils.TB, setup TestServerSetup) (cl
 		default:
 		}
 
+		healthAttempts++
 		healthzConfig := rest.CopyConfig(kubeAPIServerClientConfig)
 		healthzConfig.ContentType = ""
 		healthzConfig.AcceptContentTypes = ""
@@ -270,6 +276,10 @@ func StartTestServer(ctx context.Context, t utils.TB, setup TestServerSetup) (cl
 
 		healthStatus := 0
 		kubeClient.Discovery().RESTClient().Get().AbsPath("/healthz").Do(ctx).StatusCode(&healthStatus)
+		if healthStatus == http.StatusOK && !healthOK {
+			healthOK = true
+			integrationdiag.Phase(t, "apiserver-health-ok", diagStart, "attempts", healthAttempts)
+		}
 		if healthStatus != http.StatusOK {
 			return false, nil
 		}
@@ -284,8 +294,10 @@ func StartTestServer(ctx context.Context, t utils.TB, setup TestServerSetup) (cl
 		return true, nil
 	})
 	if err != nil {
+		integrationdiag.Phase(t, "apiserver-ready-failed", diagStart, "attempts", healthAttempts)
 		t.Fatal(err)
 	}
+	integrationdiag.Phase(t, "apiserver-ready", diagStart, "attempts", healthAttempts)
 
 	kubeAPIServerClient, err := client.NewForConfig(kubeAPIServerClientConfig)
 	if err != nil {
@@ -297,6 +309,8 @@ func StartTestServer(ctx context.Context, t utils.TB, setup TestServerSetup) (cl
 	// or an explicit request to tear down.
 	var tearDownOnce sync.Once
 	tearDown := func(cause error) {
+		tearDownStart := time.Now()
+		integrationdiag.Phase(t, "apiserver-teardown-begin", diagStart)
 		// Scrape metrics before stopping
 		if !setup.DisableInvariantChecks {
 			// Context cancellation might have been propagated during startup,
@@ -327,6 +341,7 @@ func StartTestServer(ctx context.Context, t utils.TB, setup TestServerSetup) (cl
 		if err := os.RemoveAll(certDir); err != nil {
 			t.Log(err)
 		}
+		integrationdiag.Phase(t, "apiserver-teardown-end", tearDownStart)
 	}
 	tearDownFn := func(cause error) {
 		tearDownOnce.Do(func() { tearDown(cause) })

@@ -62,6 +62,7 @@ import (
 	"k8s.io/kubernetes/test/integration/framework"
 	testutils "k8s.io/kubernetes/test/integration/util"
 	utiltesting "k8s.io/kubernetes/test/utils"
+	"k8s.io/kubernetes/test/utils/integrationdiag"
 	"k8s.io/utils/ptr"
 )
 
@@ -84,14 +85,17 @@ type TestContext struct {
 
 // SyncSchedulerInformerFactory starts informer and waits for caches to be synced
 func SyncSchedulerInformerFactory(testCtx *TestContext) {
+	syncStart := time.Now()
 	testCtx.InformerFactory.StartWithContext(testCtx.SchedulerCtx)
 	if testCtx.DynInformerFactory != nil {
 		testCtx.DynInformerFactory.StartWithContext(testCtx.SchedulerCtx)
 	}
+	integrationdiag.Phase(testCtx.TContext, "informers-started", syncStart)
 	testCtx.InformerFactory.WaitForCacheSync(testCtx.SchedulerCtx.Done())
 	if testCtx.DynInformerFactory != nil {
 		testCtx.DynInformerFactory.WaitForCacheSync(testCtx.SchedulerCtx.Done())
 	}
+	integrationdiag.Phase(testCtx.TContext, "informers-synced", syncStart)
 }
 
 // InitTestSchedulerWithOptions initializes a test environment and creates a scheduler with default
@@ -102,6 +106,7 @@ func InitTestSchedulerWithOptions(
 	resyncPeriod time.Duration,
 	opts ...scheduler.Option,
 ) *TestContext {
+	schedulerStart := time.Now()
 	ctx, cancel := context.WithCancel(serverCtx)
 	testCtx := &TestContext{
 		TContext:     serverCtx,
@@ -146,6 +151,7 @@ func InitTestSchedulerWithOptions(
 	testCtx.SchedulerCloseFn = closeFn
 	t.Cleanup(closeFn)
 
+	integrationdiag.Phase(t, "scheduler-created", schedulerStart)
 	return testCtx
 }
 
@@ -457,6 +463,7 @@ func InitTestSchedulerWithNS(t ktesting.TB, nsPrefix string, opts ...scheduler.O
 	testCtx := InitTestSchedulerWithOptions(t, testutils.InitTestAPIServer(t, nsPrefix, nil), 0, opts...)
 	SyncSchedulerInformerFactory(testCtx)
 	go testCtx.Scheduler.Run(testCtx.SchedulerCtx)
+	integrationdiag.Phase(t, "scheduler-run-launched", time.Time{})
 	return testCtx
 }
 

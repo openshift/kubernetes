@@ -58,6 +58,7 @@ import (
 	"k8s.io/kubernetes/test/integration/framework"
 	testutils "k8s.io/kubernetes/test/utils"
 	imageutils "k8s.io/kubernetes/test/utils/image"
+	"k8s.io/kubernetes/test/utils/integrationdiag"
 )
 
 // StartScheduler is a wrapper around StartSchedulerWithDone for backward compatibility.
@@ -197,6 +198,8 @@ func PodDeleted(ctx context.Context, c clientset.Interface, podNamespace, podNam
 // CleanupTest cleans related resources which were created during integration test.
 // May only be called once and with a tCtx which is not already canceled.
 func CleanupTest(tCtx ktesting.TContext, closeFn framework.TearDownFunc) {
+	cleanupStart := time.Now()
+	integrationdiag.Phase(tCtx, "cleanup-begin", time.Time{})
 	// Cleanup nodes and namespaces.
 	if err := tCtx.Client().CoreV1().Nodes().DeleteCollection(tCtx, *metav1.NewDeleteOptions(0), metav1.ListOptions{}); err != nil {
 		tCtx.Errorf("error while cleaning up nodes, error: %v", err)
@@ -204,6 +207,7 @@ func CleanupTest(tCtx ktesting.TContext, closeFn framework.TearDownFunc) {
 	framework.DeleteNamespaceOrDie(tCtx.Client(), &v1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: tCtx.Namespace()}}, tCtx)
 	// Terminate the apiserver.
 	closeFn()
+	integrationdiag.Phase(tCtx, "cleanup-end", cleanupStart)
 }
 
 func RemovePodFinalizersInNamespace(ctx context.Context, cs clientset.Interface, t testutils.TB, ns string) {
@@ -358,6 +362,7 @@ func InitTestAPIServer(t ktesting.TB, nsPrefix string, admission admission.Inter
 	} else {
 		ns = framework.CreateNamespaceOrDie(clientSet, "default", t)
 	}
+	integrationdiag.Phase(t, "namespace-created", time.Time{})
 
 	parentCtx = parentCtx.WithClients(kubeConfig, nil, clientSet, nil).WithNamespace(ns.Name)
 
