@@ -1,5 +1,9 @@
 /*
+<<<<<<< HEAD
 Copyright 2026 The Kubernetes Authors.
+=======
+Copyright The Kubernetes Authors.
+>>>>>>> v1.36.8
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
