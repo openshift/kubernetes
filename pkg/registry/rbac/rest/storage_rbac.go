@@ -212,6 +212,44 @@ func (listedObjects[T]) Delete(string, string, types.UID) error {
 	return errors.New("dry-run reconcile attempted a write")
 }
 
+// reconcileRole runs opts. If listedAbsent is set, the role was missing from a
+// List covering its namespace, so it first sends the Create the reconciler
+// sends once its initial Get returns NotFound, skipping that Get. If the Create
+// fails for any reason, AlreadyExists from a stale List included, the error is
+// dropped and the live reconcile runs. Its result and error handling then apply,
+// so an existing role is only written based on a live read.
+func reconcileRole(opts reconciliation.ReconcileRoleOptions, listedAbsent bool) (*reconciliation.ReconcileClusterRoleResult, error) {
+	if listedAbsent && opts.Confirm {
+		if created, err := opts.Client.Create(opts.Role); err == nil {
+			aggregationRule := opts.Role.GetAggregationRule()
+			if aggregationRule == nil {
+				aggregationRule = &rbacapiv1.AggregationRule{}
+			}
+			return &reconciliation.ReconcileClusterRoleResult{
+				Role:                            created,
+				MissingRules:                    opts.Role.GetRules(),
+				MissingAggregationRuleSelectors: aggregationRule.ClusterRoleSelectors,
+				Operation:                       reconciliation.ReconcileCreate,
+			}, nil
+		}
+	}
+	return opts.Run()
+}
+
+// reconcileRoleBinding is reconcileRole for role bindings.
+func reconcileRoleBinding(opts reconciliation.ReconcileRoleBindingOptions, listedAbsent bool) (*reconciliation.ReconcileClusterRoleBindingResult, error) {
+	if listedAbsent && opts.Confirm {
+		if created, err := opts.Client.Create(opts.RoleBinding); err == nil {
+			return &reconciliation.ReconcileClusterRoleBindingResult{
+				RoleBinding:     created,
+				MissingSubjects: opts.RoleBinding.GetSubjects(),
+				Operation:       reconciliation.ReconcileCreate,
+			}, nil
+		}
+	}
+	return opts.Run()
+}
+
 func ensureRBACPolicy(p *PolicyData, client clientset.Interface) (done bool, err error) {
 	failedReconciliation := false
 	// Make sure etcd is responding before we start reconciling
@@ -228,7 +266,9 @@ func ensureRBACPolicy(p *PolicyData, client clientset.Interface) (done bool, err
 
 	// Keep list responses and use them to skip objects that need no write.
 	// To ensure data consistency, this list data must never be used to
-	// prepare a write.
+	// prepare a write. An object missing from a List is created from the
+	// policy before any live read; if that Create fails, the live reconcile
+	// runs.
 	listedRoles := listedObjects[reconciliation.RuleOwner]{}
 	for _, role := range clusterRoleList.Items {
 		listedRoles[role.Name] = reconciliation.ClusterRoleRuleOwner{ClusterRole: &role}
@@ -261,13 +301,16 @@ func ensureRBACPolicy(p *PolicyData, client clientset.Interface) (done bool, err
 		dryRun := opts
 		dryRun.Client = listedRoles
 		dryRun.Confirm = false
-		if result, err := dryRun.Run(); err == nil && result.Operation == reconciliation.ReconcileNone {
+		dryRunResult, dryRunErr := dryRun.Run()
+		if dryRunErr == nil && dryRunResult.Operation == reconciliation.ReconcileNone {
 			continue
 		}
+		listedAbsent := dryRunErr == nil && dryRunResult.Operation == reconciliation.ReconcileCreate && clusterRole.Namespace == ""
 
 		// ServiceUnavailble error is returned when the API server is blocked by storage version updates
 		err := retryOnConflictOrServiceUnavailable(retry.DefaultBackoff, func() error {
-			result, err := opts.Run()
+			result, err := reconcileRole(opts, listedAbsent)
+			listedAbsent = false // the List predates the failed attempt, so retry live
 			if err != nil {
 				return err
 			}
@@ -299,13 +342,16 @@ func ensureRBACPolicy(p *PolicyData, client clientset.Interface) (done bool, err
 		dryRun := opts
 		dryRun.Client = listedBindings
 		dryRun.Confirm = false
-		if result, err := dryRun.Run(); err == nil && result.Operation == reconciliation.ReconcileNone {
+		dryRunResult, dryRunErr := dryRun.Run()
+		if dryRunErr == nil && dryRunResult.Operation == reconciliation.ReconcileNone {
 			continue
 		}
+		listedAbsent := dryRunErr == nil && dryRunResult.Operation == reconciliation.ReconcileCreate && clusterRoleBinding.Namespace == ""
 
 		// ServiceUnavailble error is returned when the API server is blocked by storage version updates
 		err := retryOnConflictOrServiceUnavailable(retry.DefaultBackoff, func() error {
-			result, err := opts.Run()
+			result, err := reconcileRoleBinding(opts, listedAbsent)
+			listedAbsent = false // the List predates the failed attempt, so retry live
 			if err != nil {
 				return err
 			}
@@ -333,6 +379,7 @@ func ensureRBACPolicy(p *PolicyData, client clientset.Interface) (done bool, err
 		// The List is only an optimization. If it fails, every role is reconciled live.
 		listedNamespacedRoles := listedObjects[reconciliation.RuleOwner]{}
 		roleList, err := client.RbacV1().Roles(namespace).List(context.TODO(), metav1.ListOptions{})
+		listed := err == nil
 		if err != nil {
 			utilruntime.HandleError(fmt.Errorf("unable to list roles in %v: %w", namespace, err))
 		} else {
@@ -351,13 +398,16 @@ func ensureRBACPolicy(p *PolicyData, client clientset.Interface) (done bool, err
 			dryRun := opts
 			dryRun.Client = listedNamespacedRoles
 			dryRun.Confirm = false
-			if result, err := dryRun.Run(); err == nil && result.Operation == reconciliation.ReconcileNone {
+			dryRunResult, dryRunErr := dryRun.Run()
+			if dryRunErr == nil && dryRunResult.Operation == reconciliation.ReconcileNone {
 				continue
 			}
+			listedAbsent := listed && dryRunErr == nil && dryRunResult.Operation == reconciliation.ReconcileCreate && role.Namespace == namespace
 
 			// ServiceUnavailble error is returned when the API server is blocked by storage version updates
 			err := retryOnConflictOrServiceUnavailable(retry.DefaultBackoff, func() error {
-				result, err := opts.Run()
+				result, err := reconcileRole(opts, listedAbsent)
+				listedAbsent = false // the List predates the failed attempt, so retry live
 				if err != nil {
 					return err
 				}
@@ -384,6 +434,7 @@ func ensureRBACPolicy(p *PolicyData, client clientset.Interface) (done bool, err
 		// The List is only an optimization. If it fails, every binding is reconciled live.
 		listedNamespacedBindings := listedObjects[reconciliation.RoleBinding]{}
 		roleBindingList, err := client.RbacV1().RoleBindings(namespace).List(context.TODO(), metav1.ListOptions{})
+		listed := err == nil
 		if err != nil {
 			utilruntime.HandleError(fmt.Errorf("unable to list rolebindings in %v: %w", namespace, err))
 		} else {
@@ -402,13 +453,16 @@ func ensureRBACPolicy(p *PolicyData, client clientset.Interface) (done bool, err
 			dryRun := opts
 			dryRun.Client = listedNamespacedBindings
 			dryRun.Confirm = false
-			if result, err := dryRun.Run(); err == nil && result.Operation == reconciliation.ReconcileNone {
+			dryRunResult, dryRunErr := dryRun.Run()
+			if dryRunErr == nil && dryRunResult.Operation == reconciliation.ReconcileNone {
 				continue
 			}
+			listedAbsent := listed && dryRunErr == nil && dryRunResult.Operation == reconciliation.ReconcileCreate && roleBinding.Namespace == namespace
 
 			// ServiceUnavailble error is returned when the API server is blocked by storage version updates
 			err := retryOnConflictOrServiceUnavailable(retry.DefaultBackoff, func() error {
-				result, err := opts.Run()
+				result, err := reconcileRoleBinding(opts, listedAbsent)
+				listedAbsent = false // the List predates the failed attempt, so retry live
 				if err != nil {
 					return err
 				}
