@@ -62,6 +62,7 @@ import (
 	"k8s.io/kubernetes/test/integration/framework"
 	testutils "k8s.io/kubernetes/test/utils"
 	imageutils "k8s.io/kubernetes/test/utils/image"
+	"k8s.io/kubernetes/test/utils/integrationdiag"
 )
 
 // StartScheduler is a wrapper around StartSchedulerWithDone for backward compatibility.
@@ -251,19 +252,28 @@ func PodDeleted(ctx context.Context, c clientset.Interface, podNamespace, podNam
 
 // SyncSchedulerInformerFactory starts informer and waits for caches to be synced
 func SyncSchedulerInformerFactory(testCtx *TestContext) {
+	syncStart := time.Now()
 	testCtx.InformerFactory.Start(testCtx.SchedulerCtx.Done())
 	if testCtx.DynInformerFactory != nil {
 		testCtx.DynInformerFactory.Start(testCtx.SchedulerCtx.Done())
 	}
+	if l, ok := testCtx.Ctx.(integrationdiag.Logger); ok {
+		integrationdiag.Phase(l, "informers-started", syncStart)
+	}
 	testCtx.InformerFactory.WaitForCacheSync(testCtx.SchedulerCtx.Done())
 	if testCtx.DynInformerFactory != nil {
 		testCtx.DynInformerFactory.WaitForCacheSync(testCtx.SchedulerCtx.Done())
+	}
+	if l, ok := testCtx.Ctx.(integrationdiag.Logger); ok {
+		integrationdiag.Phase(l, "informers-synced", syncStart)
 	}
 }
 
 // CleanupTest cleans related resources which were created during integration test.
 // May only be called once and with a tCtx which is not already canceled.
 func CleanupTest(tCtx ktesting.TContext, testCtx *TestContext) {
+	cleanupStart := time.Now()
+	integrationdiag.Phase(tCtx, "cleanup-begin", time.Time{})
 	// Cleanup nodes and namespaces.
 	if err := testCtx.ClientSet.CoreV1().Nodes().DeleteCollection(tCtx, *metav1.NewDeleteOptions(0), metav1.ListOptions{}); err != nil {
 		tCtx.Errorf("error while cleaning up nodes, error: %v", err)
@@ -271,6 +281,7 @@ func CleanupTest(tCtx ktesting.TContext, testCtx *TestContext) {
 	framework.DeleteNamespaceOrDie(testCtx.ClientSet, testCtx.NS, tCtx)
 	// Terminate the scheduler and apiserver.
 	testCtx.CloseFn()
+	integrationdiag.Phase(tCtx, "cleanup-end", cleanupStart)
 }
 
 func RemovePodFinalizersInNamespace(ctx context.Context, cs clientset.Interface, t testutils.TB, ns string) {
@@ -442,6 +453,7 @@ func InitTestAPIServer(t ktesting.TB, nsPrefix string, admission admission.Inter
 	} else {
 		testCtx.NS = framework.CreateNamespaceOrDie(testCtx.ClientSet, "default", t)
 	}
+	integrationdiag.Phase(t, "namespace-created", time.Time{})
 
 	stopCtxPropagation()
 	tCtx.CleanupCtx(func(tCtx ktesting.TContext) {
@@ -459,6 +471,7 @@ func InitTestSchedulerWithOptions(
 	resyncPeriod time.Duration,
 	opts ...scheduler.Option,
 ) *TestContext {
+	schedulerStart := time.Now()
 	ctx, cancel := context.WithCancel(testCtx.Ctx)
 	testCtx.SchedulerCtx = ctx
 
@@ -503,6 +516,7 @@ func InitTestSchedulerWithOptions(
 		eventBroadcaster.Shutdown()
 	}
 
+	integrationdiag.Phase(t, "scheduler-created", schedulerStart)
 	return testCtx
 }
 

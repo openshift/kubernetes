@@ -59,6 +59,7 @@ import (
 	"k8s.io/kubernetes/test/integration/framework"
 	testutils "k8s.io/kubernetes/test/integration/util"
 	utiltesting "k8s.io/kubernetes/test/utils"
+	"k8s.io/kubernetes/test/utils/integrationdiag"
 	"k8s.io/utils/ptr"
 )
 
@@ -381,6 +382,7 @@ func InitTestSchedulerWithNS(t ktesting.TB, nsPrefix string, opts ...scheduler.O
 	testCtx := testutils.InitTestSchedulerWithOptions(t, testutils.InitTestAPIServer(t, nsPrefix, nil), 0, opts...)
 	testutils.SyncSchedulerInformerFactory(testCtx)
 	go testCtx.Scheduler.Run(testCtx.SchedulerCtx)
+	integrationdiag.Phase(t, "scheduler-run-launched", time.Time{})
 	return testCtx
 }
 

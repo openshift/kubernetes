@@ -2,7 +2,10 @@
 
 # shellcheck source=openshift-hack/lib/init.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/init.sh"
+# shellcheck source=openshift-hack/integration-diag.sh
+source "${OS_ROOT}/openshift-hack/integration-diag.sh"
 
+integration_diag::pin_etcd || echo "integration-diag: etcd pin failed" >&2
 ./hack/install-etcd.sh
 PATH="${OS_ROOT}/third_party/etcd:${PATH}"
 
@@ -23,4 +26,12 @@ export KUBE_TEST_ARGS='-p 8'
 export LOG_LEVEL=4
 export PATH
 
-make test-integration
+# Diagnostics are best effort: their failure must not change the job outcome.
+integration_diag::start || echo "integration-diag: sampler start failed" >&2
+rc=0
+make test-integration || rc=$?
+integration_diag::stop || echo "integration-diag: sampler stop failed" >&2
+if [[ "${rc}" -ne 0 ]]; then
+	echo "make test-integration exited with status ${rc}" >&2
+fi
+exit "${rc}"

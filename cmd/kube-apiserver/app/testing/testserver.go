@@ -71,6 +71,7 @@ import (
 	"k8s.io/kubernetes/cmd/kube-apiserver/app/options"
 	"k8s.io/kubernetes/test/e2e/invariants/metrics"
 	testutil "k8s.io/kubernetes/test/utils"
+	"k8s.io/kubernetes/test/utils/integrationdiag"
 )
 
 func init() {
@@ -177,6 +178,8 @@ func NewDefaultTestServerOptions() *TestServerInstanceOptions {
 //   - test ends and cleanup starts
 //   - the tear-down func is called (blocks)
 func StartTestServer(t ktesting.TB, instanceOptions *TestServerInstanceOptions, customFlags []string, storageConfig *storagebackend.Config) (result TestServer, err error) {
+	diagStart := time.Now()
+	integrationdiag.Phase(t, "testserver-start", time.Time{})
 	// Some callers may have initialize ktesting already.
 	tCtx, ok := t.(ktesting.TContext)
 	if ok {
@@ -208,7 +211,13 @@ func StartTestServer(t ktesting.TB, instanceOptions *TestServerInstanceOptions, 
 	}
 
 	var errCh chan error
+	var tearDownStart time.Time
 	tearDown := func(cause error) {
+		if tearDownStart.IsZero() {
+			// Startup failed, so tearDownAll, which normally opens this phase, never ran.
+			tearDownStart = time.Now()
+			integrationdiag.Phase(t, "testserver-teardown-begin", diagStart)
+		}
 		// Cancel is stopping apiserver and cleaning up
 		// after itself, including shutting down its storage layer.
 		tCtx.CancelBecause(cause)
@@ -225,6 +234,7 @@ func StartTestServer(t ktesting.TB, instanceOptions *TestServerInstanceOptions, 
 			}
 		}
 		os.RemoveAll(result.TmpDir)
+		integrationdiag.Phase(t, "testserver-teardown-end", tearDownStart)
 	}
 	defer func() {
 		// In case of a premature exit, tearn down immediately before returning.
@@ -505,6 +515,7 @@ func StartTestServer(t ktesting.TB, instanceOptions *TestServerInstanceOptions, 
 			errCh <- err
 		}
 	}()
+	integrationdiag.Phase(t, "testserver-run-started", diagStart)
 
 	client, err := kubernetes.NewForConfig(server.GenericAPIServer.LoopbackClientConfig)
 	if err != nil {
@@ -515,6 +526,7 @@ func StartTestServer(t ktesting.TB, instanceOptions *TestServerInstanceOptions, 
 		t.Logf("Waiting for /healthz to be ok...")
 
 		// wait until healthz endpoint returns ok
+		healthAttempts := 0
 		err = wait.Poll(100*time.Millisecond, time.Minute, func() (bool, error) {
 			select {
 			case err := <-errCh:
@@ -522,6 +534,7 @@ func StartTestServer(t ktesting.TB, instanceOptions *TestServerInstanceOptions, 
 			default:
 			}
 
+			healthAttempts++
 			req := client.CoreV1().RESTClient().Get().AbsPath("/healthz")
 			// The storage version bootstrap test wraps the storage version post-start
 			// hook, so the hook won't become health when the server bootstraps
@@ -535,6 +548,7 @@ func StartTestServer(t ktesting.TB, instanceOptions *TestServerInstanceOptions, 
 			status := 0
 			result.StatusCode(&status)
 			if status == 200 {
+				integrationdiag.Phase(t, "testserver-health-ok", diagStart, "attempts", healthAttempts)
 				return true, nil
 			}
 			return false, nil
@@ -563,6 +577,7 @@ func StartTestServer(t ktesting.TB, instanceOptions *TestServerInstanceOptions, 
 	if err != nil {
 		return result, fmt.Errorf("failed to wait for default namespace to be created: %v", err)
 	}
+	integrationdiag.Phase(t, "testserver-ready", diagStart)
 
 	etcdClient, _, err := GetEtcdClients(storageConfig.Transport)
 	if err != nil {
@@ -577,6 +592,8 @@ func StartTestServer(t ktesting.TB, instanceOptions *TestServerInstanceOptions, 
 	// Checking metrics also is needed only once.
 	var tearDownOnce sync.Once
 	tearDownAll := func(cause error) {
+		tearDownStart = time.Now()
+		integrationdiag.Phase(t, "testserver-teardown-begin", diagStart)
 		defer func() {
 			if err := etcdClient.Close(); err != nil {
 				tCtx.Errorf("Failed to close etcd client: %v", err)
