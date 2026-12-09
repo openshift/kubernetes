@@ -8,13 +8,8 @@ godebug default=go1.26
 
 require (
 	github.com/moby/sys/mountinfo v0.7.2
-<<<<<<< HEAD
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/sys v0.47.0
-=======
-	github.com/stretchr/testify v1.11.1
 	golang.org/x/sys v0.49.0
->>>>>>> v1.37.4
 	k8s.io/klog/v2 v2.140.0
 	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3
 )
