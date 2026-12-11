@@ -22,3 +22,13 @@ require (
 )
 
 replace k8s.io/kms => ../../../../kms
+
+replace github.com/onsi/ginkgo/v2 => github.com/jacobsee/onsi-ginkgo/v2 v2.0.0-20261202222146-63fe8714244b
+
+replace github.com/openshift/api => github.com/jacobsee/openshift-api v0.0.0-20261210173716-6e67b7d1c727
+
+replace github.com/openshift/client-go => github.com/jacobsee/client-go v0.0.0-20261210174029-3e99248d2c7b
+
+replace github.com/openshift/library-go => github.com/jacobsee/library-go v0.0.0-20261210174123-900597568ba1
+
+replace github.com/openshift/apiserver-library-go => github.com/jacobsee/apiserver-library-go v0.0.0-20261210174220-621da8d0d1f4

@@ -25,7 +25,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-	k8s.io/apimachinery v0.0.0 // indirect
+	k8s.io/apimachinery v0.38.0-rc.1 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 )
 
