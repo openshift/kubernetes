@@ -114,7 +114,7 @@ type ServerRunOptions struct {
 	// EnableEndpointLoadMetrics enables reporting Open Request Cost Aggregation (ORCA)
 	// endpoint load metrics via HTTP response headers when negotiated by the load balancer.
 	EnableEndpointLoadMetrics bool
-  
+
 	// SendRetryAfterWhileNotReadyOnce, if enabled, the apiserver will
 	// reject all incoming requests with a 503 status code and a
 	// 'Retry-After' response header until the apiserver has fully

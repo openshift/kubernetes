@@ -522,7 +522,7 @@ func Run(ctx context.Context, c *config.CompletedConfig, stopCh2 <-chan struct{}
 							default:
 								// We lost the lock.
 								logger.Error(nil, "migration leaderelection lost/stopped")
-      							if recoveryEnabled {
+								if recoveryEnabled {
 									return
 								}
 								if !utilfeature.DefaultFeatureGate.Enabled(cmfeatures.ControllerManagerReleaseLeaderElectionLockOnExit) {
@@ -1103,12 +1103,12 @@ func leaderElectAndRun(ctx context.Context, c *config.CompletedConfig, lockIdent
 		Coordinated:     utilfeature.DefaultFeatureGate.Enabled(kubefeatures.CoordinatedLeaderElection),
 	}
 	if !recoveryEnabled {
-      	leCtx, cancel := context.WithCancel(ctx)
-	  	defer cancel()
-	  	go func() {
-	  		<-stopCh
-	  		cancel()
-	  	}()
+		leCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			<-stopCh
+			cancel()
+		}()
 		leaderelection.RunOrDie(leCtx, lec)
 		return
 	}

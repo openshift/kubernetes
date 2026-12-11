@@ -172,8 +172,8 @@ type cgroupCommon struct {
 
 	// isCgroup2UnifiedModeOverride is used to override the default behavior of isCgroup2UnifiedMode() for testing purposes.
 	isCgroup2UnifiedModeOverride *bool
-  
-  	// cpuLoadBalanceDisable tells whether kubelet should disable
+
+	// cpuLoadBalanceDisable tells whether kubelet should disable
 	// cpu load balancing on new cgroups it creates.
 	cpuLoadBalanceDisable bool
 }
