@@ -1246,10 +1246,10 @@ func TestVolumeBinding(t *testing.T) {
 			}
 
 			t.Log("Start informer factory after initialization")
-			informerFactory.Start(ctx.Done())
+			informerFactory.StartWithContext(ctx)
 
 			t.Log("Wait for all started informers' cache were synced")
-			informerFactory.WaitForCacheSync(ctx.Done())
+			informerFactory.WaitForCacheSyncWithContext(ctx)
 
 			t.Log("Verify")
 
@@ -1312,6 +1312,56 @@ func TestVolumeBinding(t *testing.T) {
 				if score != item.wantScores[i] {
 					t.Errorf("Score expects score %d for node %q, got: %d", item.wantScores[i], nodeName, score)
 				}
+			}
+		})
+	}
+}
+
+func TestPreBindPreemption(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		victimPreemptedBeforeBinding bool
+		volumeBindingCompleted       bool
+	}{
+		{name: "before volume binding", victimPreemptedBeforeBinding: true},
+		{name: "after volume binding starts"},
+		{name: "volumes already bound", volumeBindingCompleted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, ctx := ktesting.NewTestContext(t)
+			ctx, cancel := context.WithCancelCause(ctx)
+			defer cancel(nil)
+			client := fake.NewClientset()
+			fh, err := runtime.NewFramework(ctx, nil, nil,
+				runtime.WithClientSet(client),
+				runtime.WithInformerFactory(informers.NewSharedInformerFactory(client, 0)),
+				runtime.WithPodsInPreBind(runtime.NewPodsInPreBindMap()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			plugin, err := New(ctx, &config.VolumeBindingArgs{BindTimeoutSeconds: 300}, fh, feature.Features{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			binder := NewFakeVolumeBinder(&FakeVolumeBinderConfig{})
+			pl := plugin.(*VolumeBinding)
+			pl.Binder = binder
+			pod := st.MakePod().Name("victim").UID("victim").Obj()
+			fh.AddPodInPreBind(pod.UID, cancel)
+			bindingPod := fh.GetPodInPreBind(pod.UID)
+			if tc.victimPreemptedBeforeBinding {
+				bindingPod.CancelPod("preempted")
+			}
+			state := framework.NewCycleState()
+			state.Write(stateKey, &stateData{
+				allBound:         tc.volumeBindingCompleted,
+				podVolumesByNode: map[string]*PodVolumes{"node": {}},
+			})
+			status := pl.PreBind(ctx, state, pod, "node")
+			assert.Equal(t, !tc.victimPreemptedBeforeBinding, status.IsSuccess())
+			assert.Equal(t, !tc.victimPreemptedBeforeBinding && !tc.volumeBindingCompleted, binder.BindCalled)
+			if !tc.victimPreemptedBeforeBinding {
+				assert.Equal(t, tc.volumeBindingCompleted, bindingPod.CancelPod("preempted"), "only pods without volume binding work can be preempted in memory")
 			}
 		})
 	}
@@ -2078,22 +2128,5 @@ func TestIsSchedulableAfterCSIDriverChange(t *testing.T) {
 				t.Errorf("QHint does not match: %v, want: %v", qhint, item.expect)
 			}
 		})
-	}
-}
-
-func TestVolumeBinding_DeferredResizeSkipped(t *testing.T) {
-	ctx := context.Background()
-	pod := st.MakePod().Name("p").UID("p").Condition(v1.PodResizePending, v1.ConditionTrue, v1.PodReasonDeferred).Obj()
-	nodeInfo := framework.NewNodeInfo()
-	nodeInfo.SetNode(st.MakeNode().Name("node1").Obj())
-
-	pl := &VolumeBinding{fts: feature.Features{EnableInPlacePodVerticalScalingSchedulerPreemption: true}}
-
-	if preRes, preStatus := pl.PreFilter(ctx, nil, pod, nil); preStatus.Code() != fwk.Skip || preRes != nil {
-		t.Errorf("PreFilter: got (res: %v, status: %v), want (nil, Skip)", preRes, preStatus.Code())
-	}
-
-	if filterStatus := pl.Filter(ctx, nil, pod, nodeInfo); filterStatus.Code() != fwk.Success {
-		t.Errorf("Filter: got status %v, want Success (nil)", filterStatus.Code())
 	}
 }

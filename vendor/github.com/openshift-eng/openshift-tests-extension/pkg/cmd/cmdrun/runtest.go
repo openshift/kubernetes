@@ -15,6 +15,7 @@ import (
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/flags"
+	"github.com/openshift-eng/openshift-tests-extension/pkg/images"
 )
 
 func NewRunTestCommand(registry *extension.Registry) *cobra.Command {
@@ -24,6 +25,7 @@ func NewRunTestCommand(registry *extension.Registry) *cobra.Command {
 		nameFlags        *flags.NamesFlags
 		outputFlags      *flags.OutputFlags
 		timeout          time.Duration
+		mirroredImages   string
 	}{
 		componentFlags:   flags.NewComponentFlags(),
 		nameFlags:        flags.NewNamesFlags(),
@@ -36,6 +38,9 @@ func NewRunTestCommand(registry *extension.Registry) *cobra.Command {
 		Short:        "Runs tests by name",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := images.LoadMirroredImages(opts.mirroredImages); err != nil {
+				return err
+			}
 			ctx, cancelCause := context.WithCancelCause(context.Background())
 			defer cancelCause(errors.New("exiting"))
 			if opts.timeout > 0 {
@@ -112,6 +117,7 @@ func NewRunTestCommand(registry *extension.Registry) *cobra.Command {
 	}
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", 0, "Maximum duration for the test. When set, the test context will have a deadline, causing blocking operations like PollUntilDone to fail cleanly instead of hanging until the parent kills the process.")
 	opts.componentFlags.BindFlags(cmd.Flags())
+	flags.BindMirroredImages(cmd.Flags(), &opts.mirroredImages)
 	opts.nameFlags.BindFlags(cmd.Flags())
 	opts.outputFlags.BindFlags(cmd.Flags())
 	opts.concurrencyFlags.BindFlags(cmd.Flags())

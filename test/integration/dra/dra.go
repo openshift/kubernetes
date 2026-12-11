@@ -22,13 +22,11 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"testing"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
 	resourceapi "k8s.io/api/resource/v1"
 	resourcealphaapi "k8s.io/api/resource/v1alpha3"
-	resourcev1beta1 "k8s.io/api/resource/v1beta1"
 	resourcev1beta2 "k8s.io/api/resource/v1beta2"
 	schedulingapi "k8s.io/api/scheduling/v1beta1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -37,11 +35,14 @@ import (
 	"k8s.io/apimachinery/pkg/util/version"
 	utilfeature "k8s.io/apiserver/pkg/util/feature"
 	"k8s.io/client-go/informers"
+	"k8s.io/client-go/ktesting"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/component-base/featuregate"
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
+	"k8s.io/component-helpers/nodedeclaredfeatures/features/dranodeallocatableresources"
 	"k8s.io/component-helpers/nodedeclaredfeatures/features/draoptionalnodeoperations"
 	"k8s.io/klog/v2"
+	"k8s.io/ktesting/format"
 	kubeschedulerconfigv1 "k8s.io/kube-scheduler/config/v1"
 	kubeapiservertesting "k8s.io/kubernetes/cmd/kube-apiserver/app/testing"
 	"k8s.io/kubernetes/pkg/controller/resourceclaim"
@@ -51,8 +52,6 @@ import (
 	st "k8s.io/kubernetes/pkg/scheduler/testing"
 	"k8s.io/kubernetes/test/integration/framework"
 	"k8s.io/kubernetes/test/integration/util"
-	"k8s.io/kubernetes/test/utils/client-go/ktesting"
-	"k8s.io/kubernetes/test/utils/ktesting/format"
 	"k8s.io/utils/ptr"
 )
 
@@ -115,7 +114,7 @@ var featureNodeSetups = map[featuregate.Feature]func(tCtx ktesting.TContext, nod
 	},
 }
 
-func Run(t *testing.T, whatRE string) { run(ktesting.Init(t), whatRE) }
+func Run(t ktesting.TB, whatRE string) { run(ktesting.Init(t), whatRE) }
 func run(tCtx ktesting.TContext, whatRE string) {
 	re, err := regexp.Compile(whatRE)
 	if err != nil {
@@ -142,23 +141,17 @@ func run(tCtx ktesting.TContext, whatRE string) {
 		features map[featuregate.Feature]bool
 		f        func(tCtx ktesting.TContext)
 	}{
-		"disabled": {
-			version:  "1.34", // In 1.34 it was still possible to disable DRA.
-			apis:     map[schema.GroupVersion]bool{resourceapi.SchemeGroupVersion: false},
-			features: map[featuregate.Feature]bool{features.DynamicResourceAllocation: false},
-			f: func(tCtx ktesting.TContext) {
-				runSubTest(tCtx, "APIDisabled", testAPIDisabled)
-				runSubTest(tCtx, "Pod", func(tCtx ktesting.TContext) { testPod(tCtx, false) })
-			},
-		},
 		"default": {
 			apis:     map[schema.GroupVersion]bool{},
 			features: map[featuregate.Feature]bool{},
 			f: func(tCtx ktesting.TContext) {
-				runSubTest(tCtx, "Pod", func(tCtx ktesting.TContext) { testPod(tCtx, true) })
+				runSubTest(tCtx, "Pod", testPod)
+				runSubTest(tCtx, "ListTypeAttributes", testListTypeAttributes)
 				runSubTest(tCtx, "CompatibilityGroups", func(tCtx ktesting.TContext) { testCompatibilityGroups(tCtx, false) })
+				runSubTest(tCtx, "DRANodeAllocatableResources", func(tCtx ktesting.TContext) { testNodeAllocatableResources(tCtx, false) })
+				runSubTest(tCtx, "OptionalNodeOperations", func(tCtx ktesting.TContext) { testOptionalNodeOperations(tCtx, true) })
 				runSubTest(tCtx, "PublishResourceSlices", func(tCtx ktesting.TContext) {
-					testPublishResourceSlices(tCtx, true, features.DRADeviceCompatibilityGroups, features.DRAOptionalNodeOperations)
+					testPublishResourceSlices(tCtx, true, features.DRADeviceCompatibilityGroups)
 				})
 				runSubTest(tCtx, "EvictClusterWithV1Rule", func(tCtx ktesting.TContext) { testEvictCluster(tCtx, useV1Rule) })
 				runSubTest(tCtx, "EvictClusterWithSlices", func(tCtx ktesting.TContext) { testEvictCluster(tCtx, useNoRule) })
@@ -167,6 +160,7 @@ func run(tCtx ktesting.TContext, whatRE string) {
 				// without a timeout, the test doesn't run too long, but long enough that a short timeout triggers.
 				runSubTest(tCtx, "FilterTimeout", func(tCtx ktesting.TContext) { testFilterTimeout(tCtx, 21) })
 				runSubTest(tCtx, "UsesAllResources", testUsesAllResources)
+				runSubTest(tCtx, "ExtendedResourceCapacity", func(tCtx ktesting.TContext) { testExtendedResourceCapacity(tCtx, false) })
 			},
 		},
 		// Compatibility groups with consumable capacity explicitly disabled.
@@ -200,16 +194,17 @@ func run(tCtx ktesting.TContext, whatRE string) {
 				runSubTest(tCtx, "EvictClusterWithSlices", func(tCtx ktesting.TContext) { testEvictCluster(tCtx, useNoRule) })
 				runSubTest(tCtx, "NoScheduleWithV1Rule", func(tCtx ktesting.TContext) { testNoScheduleRule(tCtx, useV1Rule) })
 				runSubTest(tCtx, "NoScheduleWithSlices", func(tCtx ktesting.TContext) { testNoScheduleRule(tCtx, useNoRule) })
-				runSubTest(tCtx, "PartitionableDevices", func(tCtx ktesting.TContext) { testPartitionableDevices(tCtx, false) })
+				runSubTest(tCtx, "PartitionableDevices", func(tCtx ktesting.TContext) { testPartitionableDevices(tCtx, true) })
 				runSubTest(tCtx, "PrioritizedList", func(tCtx ktesting.TContext) { testPrioritizedList(tCtx, true) })
-				runSubTest(tCtx, "Pod", func(tCtx ktesting.TContext) { testPod(tCtx, true) })
+				runSubTest(tCtx, "SharedConsumableCapacity", func(tCtx ktesting.TContext) { testSharedConsumableCapacity(tCtx, false) })
+				runSubTest(tCtx, "Pod", testPod)
 				runSubTest(tCtx, "PublishResourceSlices", func(tCtx ktesting.TContext) {
-					testPublishResourceSlices(tCtx, true, features.DRAPartitionableDevices, features.DRADeviceBindingConditions, features.DRAOptionalNodeOperations)
+					testPublishResourceSlices(tCtx, true, features.DRADeviceCompatibilityGroups, features.DRAOptionalNodeOperations)
 				})
 				runSubTest(tCtx, "ExplicitExtendedResource", func(tCtx ktesting.TContext) { testExtendedResource(tCtx, true, true) })
 				runSubTest(tCtx, "ImplicitExtendedResource", func(tCtx ktesting.TContext) { testExtendedResource(tCtx, true, false) })
 				runSubTest(tCtx, "ResourceClaimDeviceStatus", func(tCtx ktesting.TContext) { testResourceClaimDeviceStatus(tCtx, true) })
-				runSubTest(tCtx, "DeviceBindingConditions", func(tCtx ktesting.TContext) { testDeviceBindingConditions(tCtx, false) })
+				runSubTest(tCtx, "DeviceBindingConditions", func(tCtx ktesting.TContext) { testDeviceBindingConditions(tCtx, true) })
 				runSubTest(tCtx, "ResourceSliceController", func(tCtx ktesting.TContext) {
 					namespace := createTestNamespace(tCtx, nil)
 					tCtx = tCtx.WithNamespace(namespace)
@@ -229,7 +224,7 @@ func run(tCtx ktesting.TContext, whatRE string) {
 			f: func(tCtx ktesting.TContext) {
 				runSubTest(tCtx, "AdminAccess", func(tCtx ktesting.TContext) { testAdminAccess(tCtx, false) })
 				runSubTest(tCtx, "PrioritizedList", func(tCtx ktesting.TContext) { testPrioritizedList(tCtx, true) })
-				runSubTest(tCtx, "Pod", func(tCtx ktesting.TContext) { testPod(tCtx, true) })
+				runSubTest(tCtx, "Pod", testPod)
 				runSubTest(tCtx, "PublishResourceSlices", func(tCtx ktesting.TContext) {
 					testPublishResourceSlices(tCtx, true, features.DRADeviceTaints, features.DRAPartitionableDevices, features.DRADeviceBindingConditions, features.DRAOptionalNodeOperations)
 				})
@@ -244,7 +239,7 @@ func run(tCtx ktesting.TContext, whatRE string) {
 			f: func(tCtx ktesting.TContext) {
 				runSubTest(tCtx, "AdminAccess", func(tCtx ktesting.TContext) { testAdminAccess(tCtx, false) })
 				runSubTest(tCtx, "PrioritizedList", func(tCtx ktesting.TContext) { testPrioritizedList(tCtx, false) })
-				runSubTest(tCtx, "Pod", func(tCtx ktesting.TContext) { testPod(tCtx, true) })
+				runSubTest(tCtx, "Pod", testPod)
 				runSubTest(tCtx, "PublishResourceSlices", func(tCtx ktesting.TContext) {
 					testPublishResourceSlices(tCtx, true, features.DRADeviceTaints, features.DRAPartitionableDevices, features.DRADeviceBindingConditions, features.DRAOptionalNodeOperations)
 				})
@@ -254,27 +249,14 @@ func run(tCtx ktesting.TContext, whatRE string) {
 			version: "1.36",
 			apis:    map[schema.GroupVersion]bool{},
 			features: map[featuregate.Feature]bool{
-				features.DRAResourceClaimDeviceStatus: false,
+				features.DRAPartitionableDevices:      false,
 				features.DRAPrioritizedList:           false,
+				features.DRAResourceClaimDeviceStatus: false,
 			},
 			f: func(tCtx ktesting.TContext) {
-				runSubTest(tCtx, "ResourceClaimDeviceStatus", func(tCtx ktesting.TContext) { testResourceClaimDeviceStatus(tCtx, false) })
+				runSubTest(tCtx, "PartitionableDevices", func(tCtx ktesting.TContext) { testPartitionableDevices(tCtx, false) })
 				runSubTest(tCtx, "PrioritizedList", func(tCtx ktesting.TContext) { testPrioritizedList(tCtx, false) })
-			},
-		},
-		"v1beta1": {
-			apis: map[schema.GroupVersion]bool{
-				resourceapi.SchemeGroupVersion:     false,
-				resourcev1beta1.SchemeGroupVersion: true,
-			},
-			features: map[featuregate.Feature]bool{
-				features.DynamicResourceAllocation:    true,
-				features.DRADeviceCompatibilityGroups: true,
-			},
-			f: func(tCtx ktesting.TContext) {
-				runSubTest(tCtx, "PublishResourceSlices", func(tCtx ktesting.TContext) {
-					testPublishResourceSlices(tCtx, false, features.DRAOptionalNodeOperations)
-				})
+				runSubTest(tCtx, "ResourceClaimDeviceStatus", func(tCtx ktesting.TContext) { testResourceClaimDeviceStatus(tCtx, false) })
 			},
 		},
 		"v1beta2": {
@@ -283,19 +265,31 @@ func run(tCtx ktesting.TContext, whatRE string) {
 				resourcev1beta2.SchemeGroupVersion: true,
 			},
 			features: map[featuregate.Feature]bool{
-				features.DynamicResourceAllocation:    true,
 				features.DRADeviceTaintRules:          true,
 				features.DRADeviceCompatibilityGroups: true,
 			},
 			f: func(tCtx ktesting.TContext) {
 				runSubTest(tCtx, "PublishResourceSlices", func(tCtx ktesting.TContext) {
-					testPublishResourceSlices(tCtx, false, features.DRAOptionalNodeOperations)
+					testPublishResourceSlices(tCtx, false)
 				})
+			},
+		},
+		// Preemption tests step through pod termination and claim deallocation
+		// manually, so they run in a dedicated configuration without the
+		// ResourceClaim controller.
+		"preemption": {
+			apis: map[schema.GroupVersion]bool{},
+			features: map[featuregate.Feature]bool{
+				// Explicitly pin default-enabled beta features exercised by subtests.
+				features.DRADeviceBindingConditions: true, // VictimInPreBind
+				features.DRAPreemption:              true,
+			},
+			f: func(tCtx ktesting.TContext) {
+				runSubTest(tCtx, "Preemption", testPreemption)
 			},
 		},
 		"all": {
 			apis: map[schema.GroupVersion]bool{
-				resourcev1beta1.SchemeGroupVersion:  true,
 				resourcev1beta2.SchemeGroupVersion:  true,
 				resourcealphaapi.SchemeGroupVersion: true,
 				schedulingapi.SchemeGroupVersion:    true,
@@ -313,9 +307,12 @@ func run(tCtx ktesting.TContext, whatRE string) {
 				features.DRAListTypeAttributes:        true,
 				features.DRAOptionalNodeOperations:    true,
 				features.DRAPartitionableDevices:      true,
+				features.DRAPreemption:                true,
 				features.DRAPrioritizedList:           true,
 				features.DRAResourceClaimDeviceStatus: true,
+				features.DRASharedConsumableCapacity:  true,
 				features.DRAExtendedResource:          true,
+				features.DRAExtendedResourceCapacity:  true,
 				features.DRANodeAllocatableResources:  true,
 				features.DRAWorkloadResourceClaims:    true,
 				features.GenericWorkload:              true, // dependency of DRAWorkloadResourceClaims
@@ -326,6 +323,7 @@ func run(tCtx ktesting.TContext, whatRE string) {
 
 				runSubTest(tCtx, "AdminAccess", func(tCtx ktesting.TContext) { testAdminAccess(tCtx, true) })
 				runSubTest(tCtx, "Convert", testConvert)
+				runSubTest(tCtx, "OpaqueParametersMetadataUpdates", testOpaqueParametersMetadataUpdates)
 				runSubTest(tCtx, "ControllerManagerMetrics", testControllerManagerMetrics)
 				runSubTest(tCtx, "ResourceSliceFieldSelectors", testResourceSliceFieldSelectors)
 				runSubTest(tCtx, "DerivedAttributes", testDerivedAttributes)
@@ -333,11 +331,15 @@ func run(tCtx ktesting.TContext, whatRE string) {
 				runSubTest(tCtx, "OptionalNodeOperations", func(tCtx ktesting.TContext) { testOptionalNodeOperations(tCtx, true) })
 				runSubTest(tCtx, "PartitionableDevices", func(tCtx ktesting.TContext) { testPartitionableDevices(tCtx, true) })
 				runSubTest(tCtx, "CompatibilityGroups", func(tCtx ktesting.TContext) { testCompatibilityGroups(tCtx, true) })
+				runSubTest(tCtx, "ListTypeAttributes", testListTypeAttributes)
 				runSubTest(tCtx, "PrioritizedList", func(tCtx ktesting.TContext) { testPrioritizedList(tCtx, true) })
+				runSubTest(tCtx, "SharedConsumableCapacity", func(tCtx ktesting.TContext) { testSharedConsumableCapacity(tCtx, true) })
+				runSubTest(tCtx, "SharedStaticCounterRelease", testSharedStaticCounterRelease)
 				runSubTest(tCtx, "PrioritizedListScoring", func(tCtx ktesting.TContext) { testPrioritizedListScoring(tCtx) })
 				runSubTest(tCtx, "PublishResourceSlices", func(tCtx ktesting.TContext) { testPublishResourceSlices(tCtx, true) })
 				runSubTest(tCtx, "ExplicitExtendedResource", func(tCtx ktesting.TContext) { testExtendedResource(tCtx, true, true) })
 				runSubTest(tCtx, "ImplicitExtendedResource", func(tCtx ktesting.TContext) { testExtendedResource(tCtx, true, false) })
+				runSubTest(tCtx, "ExtendedResourceCapacity", func(tCtx ktesting.TContext) { testExtendedResourceCapacity(tCtx, true) })
 				runSubTest(tCtx, "ResourceClaimDeviceStatus", func(tCtx ktesting.TContext) { testResourceClaimDeviceStatus(tCtx, true) })
 				runSubTest(tCtx, "MaxResourceSlice", testMaxResourceSlice)
 				runSubTest(tCtx, "EvictClusterWithV1alpha3Rule", func(tCtx ktesting.TContext) { testEvictCluster(tCtx, useV1alpha3Rule) })
@@ -400,6 +402,7 @@ func run(tCtx ktesting.TContext, whatRE string) {
 				server.TearDownFn()
 			})
 			tCtx = tCtx.WithRESTConfig(server.ClientConfig)
+			tCtx = tCtx.WithValue(apiServerKey, &server)
 
 			nodes := createNodes(tCtx)
 			for feature, setup := range featureNodeSetups {
@@ -438,7 +441,6 @@ func run(tCtx ktesting.TContext, whatRE string) {
 			tCtx.ExpectNoError(err, "add claim event handler")
 			informerFactory.StartWithContext(tCtx)
 			tCtx.Cleanup(func() {
-				tCtx.Cancel("test is done")
 				_ = informerFactory.Resource().V1().ResourceClaims().Informer().RemoveEventHandler(claimHandle)
 				informerFactory.Shutdown()
 			})
@@ -469,45 +471,7 @@ func run(tCtx ktesting.TContext, whatRE string) {
 func createNodes(tCtx ktesting.TContext) []*v1.Node {
 	var createdNodes []*v1.Node
 	for i := range numNodes {
-		nodeName := fmt.Sprintf("worker-%d", i)
-		// Create node.
-		node := &v1.Node{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: nodeName,
-				Labels: map[string]string{
-					"kubernetes.io/hostname": nodeName,
-				},
-			},
-		}
-		node, err := tCtx.Client().CoreV1().Nodes().Create(tCtx, node, metav1.CreateOptions{FieldValidation: "Strict"})
-		tCtx.ExpectNoError(err, fmt.Sprintf("creating node #%d", i))
-
-		// Make the node ready.
-		node.Status = v1.NodeStatus{
-			Capacity: v1.ResourceList{
-				v1.ResourceCPU:    resource.MustParse(nodeCPUCapacity),
-				v1.ResourceMemory: resource.MustParse(nodeMemoryCapacity),
-				v1.ResourcePods:   *resource.NewScaledQuantity(maxPodsPerNode, 0),
-			},
-			// Required for tests in test/integration/dra/node_allocatable_resources.go.
-			// DeclaredFeatures must include DRANodeAllocatableResources to pass node feature validation during admission.
-			DeclaredFeatures: []string{"DRANodeAllocatableResources"},
-			Phase:            v1.NodeRunning,
-			Conditions: []v1.NodeCondition{
-				{
-					Type:   v1.NodeReady,
-					Status: v1.ConditionTrue,
-				},
-			},
-		}
-		node, err = tCtx.Client().CoreV1().Nodes().UpdateStatus(tCtx, node, metav1.UpdateOptions{})
-		tCtx.ExpectNoError(err, fmt.Sprintf("setting status of node #%d", i))
-
-		// Remove taint added by TaintNodesByCondition admission check.
-		node.Spec.Taints = nil
-		node, err = tCtx.Client().CoreV1().Nodes().Update(tCtx, node, metav1.UpdateOptions{})
-		tCtx.ExpectNoError(err, fmt.Sprintf("removing node taint from #%d", i))
-		createdNodes = append(createdNodes, node)
+		createdNodes = append(createdNodes, createNode(tCtx, fmt.Sprintf("worker-%d", i)))
 	}
 
 	tCtx.CleanupCtx(func(tCtx ktesting.TContext) {
@@ -524,6 +488,48 @@ func createNodes(tCtx ktesting.TContext) []*v1.Node {
 		}
 	})
 	return createdNodes
+}
+
+func createNode(tCtx ktesting.TContext, nodeName string) *v1.Node {
+	tCtx.Helper()
+	node := &v1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: nodeName,
+			Labels: map[string]string{
+				"kubernetes.io/hostname": nodeName,
+			},
+		},
+	}
+	node, err := tCtx.Client().CoreV1().Nodes().Create(tCtx, node, metav1.CreateOptions{FieldValidation: "Strict"})
+	tCtx.ExpectNoError(err, "creating node "+nodeName)
+
+	// Make the node ready.
+	node.Status = v1.NodeStatus{
+		Capacity: v1.ResourceList{
+			v1.ResourceCPU:    resource.MustParse(nodeCPUCapacity),
+			v1.ResourceMemory: resource.MustParse(nodeMemoryCapacity),
+			v1.ResourcePods:   *resource.NewScaledQuantity(maxPodsPerNode, 0),
+		},
+		// Required for tests in test/integration/dra/node_allocatable_resources.go.
+		// DeclaredFeatures must include the node allocatable resources feature to pass node feature validation
+		// during admission and the DRA Filter.
+		DeclaredFeatures: []string{dranodeallocatableresources.DRANodeAllocatableResourcesFeature},
+		Phase:            v1.NodeRunning,
+		Conditions: []v1.NodeCondition{
+			{
+				Type:   v1.NodeReady,
+				Status: v1.ConditionTrue,
+			},
+		},
+	}
+	node, err = tCtx.Client().CoreV1().Nodes().UpdateStatus(tCtx, node, metav1.UpdateOptions{})
+	tCtx.ExpectNoError(err, "setting status of node "+nodeName)
+
+	// Remove taint added by TaintNodesByCondition admission check.
+	node.Spec.Taints = nil
+	node, err = tCtx.Client().CoreV1().Nodes().Update(tCtx, node, metav1.UpdateOptions{})
+	tCtx.ExpectNoError(err, "removing node taint from "+nodeName)
+	return node
 }
 
 // runSubTest re-initializes the client inside the sub-test to ensure that the
@@ -706,7 +712,7 @@ func (claimController *claimControllerSingleton) start(tCtx ktesting.TContext) {
 
 	claimController.informerFactory.Start(claimControllerCtx.Done())
 	claimController.wg.Go(func() {
-		controller.Run(claimControllerCtx, 1 /* one worker to get more readable log output without interleaving */)
+		controller.Run(claimControllerCtx, 50 /* default ConcurrentSyncs in KCM */)
 	})
 	tCtx.Logf("Started the claimController for test %s.", tCtx.Name())
 }
@@ -734,3 +740,7 @@ func (claimController *claimControllerSingleton) stop(tCtx ktesting.TContext) {
 type claimControllerKeyType int
 
 var claimControllerKey claimControllerKeyType
+
+type apiServerKeyType int
+
+var apiServerKey apiServerKeyType

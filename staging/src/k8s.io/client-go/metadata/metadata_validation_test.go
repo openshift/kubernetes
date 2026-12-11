@@ -1,5 +1,5 @@
 /*
-Copyright 2026 The Kubernetes Authors.
+Copyright The Kubernetes Authors.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -48,6 +48,10 @@ func TestClientInvalidName(t *testing.T) {
 		},
 		"Delete": func(ctx context.Context, name string) error {
 			return client.Resource(gvr).Namespace("ns").Delete(ctx, name, metav1.DeleteOptions{})
+		},
+		"DeleteWithResult": func(ctx context.Context, name string) error {
+			_, err := client.Resource(gvr).Namespace("ns").DeleteWithResult(ctx, name, metav1.DeleteOptions{})
+			return err
 		},
 	}
 
