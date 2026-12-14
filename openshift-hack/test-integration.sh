@@ -23,4 +23,10 @@ export KUBE_TEST_ARGS='-p 8'
 export LOG_LEVEL=4
 export PATH
 
+# The ConsistentGetFromCache feature (v1.38) has impacted the integration job
+# substantially, particularly with concurrent tests. Bumping this here to stay
+# consistent with upstream on the feature rather than disable it, but, it should
+# be revisited whether this could be made more efficient and removed.
+export KUBE_TIMEOUT="${KUBE_TIMEOUT:--timeout=900s}"
+
 make test-integration
