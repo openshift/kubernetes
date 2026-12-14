@@ -40,8 +40,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	runtimeapi "k8s.io/cri-api/pkg/apis/runtime/v1"
 	"k8s.io/klog/v2"
-	"k8s.io/kubernetes/test/utils/ktesting"
-	"k8s.io/kubernetes/test/utils/ktesting/initoption"
+	"k8s.io/ktesting"
+	"k8s.io/ktesting/initoption"
 
 	"k8s.io/kubernetes/pkg/kubelet/cm/containermap"
 	"k8s.io/kubernetes/pkg/kubelet/cm/cpumanager/state"
@@ -151,6 +151,17 @@ func (s *mockState) SetCPUBaselines(a state.ContainerCPUBaselines) {
 	s.baselines = a.Clone()
 }
 
+func (s *mockState) CommitPendingResize(pending state.PendingResize) {
+	taken, released := state.PendingResizeDelta(s.assignments, s.podAssignments, pending)
+	for containerName, target := range pending.ContainerCPUSets {
+		s.SetCPUSet(pending.PodUID, containerName, target)
+	}
+	if pending.PodCPUSet != nil {
+		s.SetPodCPUSet(pending.PodUID, *pending.PodCPUSet)
+	}
+	s.defaultCPUSet = s.defaultCPUSet.Difference(taken).Union(released)
+}
+
 func (s *mockState) GetCPUAssignments() state.ContainerCPUAssignments {
 	return s.assignments.Clone()
 }
@@ -171,39 +182,46 @@ func (p *mockPolicy) Name() string {
 	return "mock"
 }
 
-func (p *mockPolicy) Start(_ klog.Logger, s state.State) error {
+func (p *mockPolicy) Start(_ klog.Logger, _ state.State) error {
 	return p.err
 }
 
-func (p *mockPolicy) Allocate(_ klog.Logger, s state.State, pod *v1.Pod, container *v1.Container, _ lifecycle.Operation) error {
+func (p *mockPolicy) Allocate(_ klog.Logger, _ state.State, _ *v1.Pod, _ *v1.Container, _ lifecycle.Operation) error {
 	return p.err
 }
 
-func (p *mockPolicy) RemoveContainer(_ klog.Logger, s state.State, podUID string, containerName string) error {
+func (p *mockPolicy) RemoveContainer(_ klog.Logger, _ state.State, _ string, _ string) error {
 	return p.err
 }
 
-func (p *mockPolicy) GetTopologyHints(_ klog.Logger, s state.State, pod *v1.Pod, container *v1.Container, _ lifecycle.Operation) map[string][]topologymanager.TopologyHint {
+func (p *mockPolicy) GetTopologyHints(_ klog.Logger, _ state.State, _ *v1.Pod, _ *v1.Container, _ lifecycle.Operation) map[string][]topologymanager.TopologyHint {
 	return nil
 }
 
-func (p *mockPolicy) GetPodTopologyHints(_ klog.Logger, s state.State, pod *v1.Pod, _ lifecycle.Operation) map[string][]topologymanager.TopologyHint {
+func (p *mockPolicy) GetPodTopologyHints(_ klog.Logger, _ state.State, _ *v1.Pod, _ lifecycle.Operation) map[string][]topologymanager.TopologyHint {
 	return nil
 }
 
-func (p *mockPolicy) AllocatePod(_ klog.Logger, s state.State, pod *v1.Pod, _ lifecycle.Operation) error {
+func (p *mockPolicy) AllocatePod(_ klog.Logger, _ state.State, _ *v1.Pod, _ lifecycle.Operation) error {
 	return p.err
 }
 
-func (p *mockPolicy) GetAllocatableCPUs(m state.State) cpuset.CPUSet {
+func (p *mockPolicy) ResizeCommitted(_ klog.Logger, _ state.State, _ state.PendingResize) {
+}
+
+func (p *mockPolicy) GetAllocatableCPUs(_ state.State) cpuset.CPUSet {
 	return cpuset.New()
+}
+
+func (p *mockPolicy) CanAllocateExclusively() bool {
+	return false
 }
 
 type mockRuntimeService struct {
 	err error
 }
 
-func (rt mockRuntimeService) UpdateContainerResources(_ context.Context, id string, resources *runtimeapi.ContainerResources) error {
+func (rt mockRuntimeService) UpdateContainerResources(_ context.Context, _ string, _ *runtimeapi.ContainerResources) error {
 	return rt.err
 }
 
@@ -212,7 +230,7 @@ type mockPodStatusProvider struct {
 	found     bool
 }
 
-func (psp mockPodStatusProvider) GetPodStatus(uid types.UID) (v1.PodStatus, bool) {
+func (psp mockPodStatusProvider) GetPodStatus(_ types.UID) (v1.PodStatus, bool) {
 	return psp.podStatus, psp.found
 }
 
@@ -1870,7 +1888,7 @@ func TestCPUManagerAddResize(t *testing.T) {
 				},
 				{
 					description:      "then resize operation - no error - skip resize",
-					operation:        lifecycle.ResizeOperation,
+					operation:        lifecycle.UpdateOperation,
 					expDefaultCPUSet: cpuset.New(3, 4),
 					expAllocateErr:   nil,
 					expContainerErr:  nil,
@@ -1884,7 +1902,7 @@ func TestCPUManagerAddResize(t *testing.T) {
 			testSteps: []testStep{
 				{
 					description:      "no error - skip allocation",
-					operation:        lifecycle.ResizeOperation,
+					operation:        lifecycle.UpdateOperation,
 					expDefaultCPUSet: cpuset.New(1, 2, 3, 4),
 					expAllocateErr:   nil,
 					expContainerErr:  nil,
@@ -1912,7 +1930,7 @@ func TestCPUManagerAddResize(t *testing.T) {
 			testSteps: []testStep{
 				{
 					description:      "first resize operation - no error - skip resize",
-					operation:        lifecycle.ResizeOperation,
+					operation:        lifecycle.UpdateOperation,
 					expDefaultCPUSet: cpuset.New(1, 2, 3, 4),
 					expAllocateErr:   nil,
 					expContainerErr:  nil,

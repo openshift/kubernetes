@@ -43,11 +43,13 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 	}
 
 	// cnd is a shorthand for a labeled authorizer.GenericCondition. Description is optional.
+	// The id and type are auto-prefixed with "example.com/" to satisfy the domain-prefixed-key
+	// validation performed by ConditionsAwareDecisionConditionsMap.
 	cnd := func(effect conditionEffect, id, condition, typ, description string) effectCondition {
 		return effectCondition{
 			effect: effect,
 			cond: authorizer.GenericCondition{
-				ID: id, Condition: condition, Type: typ, Description: description,
+				ID: "example.com/" + id, Condition: condition, Type: "example.com/" + typ, Description: description,
 			},
 		}
 	}
@@ -74,7 +76,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 			builtinConditionsEvaluator: func(_ context.Context, condition authorizer.Condition, _ authorizer.ConditionsData) authorizer.ConditionEvaluationResult {
 				return authorizer.ConditionEvaluationResultBoolean(condition.GetCondition() == "d")
 			},
-			want: snapDecision{Kind: "Deny", Reason: `condition "d" denied the request with description "very bad"`},
+			want: snapDecision{Kind: "Deny", Reason: `condition "example.com/d" denied the request with description "very bad"`},
 		},
 		{
 			name: "full builtin evaluation of one ConditionsMap => NoOpinion",
@@ -96,7 +98,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 			builtinConditionsEvaluator: func(_ context.Context, condition authorizer.Condition, _ authorizer.ConditionsData) authorizer.ConditionEvaluationResult {
 				return authorizer.ConditionEvaluationResultBoolean(condition.GetCondition() == "c")
 			},
-			want: snapDecision{Kind: "Allow", Reason: `condition "c" allowed the request with description "all ok"`},
+			want: snapDecision{Kind: "Allow", Reason: `condition "example.com/c" allowed the request with description "all ok"`},
 		},
 		{
 			// The opaque allow condition cannot be evaluated in-process, so the partial result
@@ -107,7 +109,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 				cnd(effectDeny, "d", "d", "transparent", "very bad"),
 			),
 			builtinConditionsEvaluator: func(_ context.Context, condition authorizer.Condition, _ authorizer.ConditionsData) authorizer.ConditionEvaluationResult {
-				if condition.GetType() == "transparent" {
+				if condition.GetType() == "example.com/transparent" {
 					return authorizer.ConditionEvaluationResultBoolean(condition.GetCondition() == "c")
 				}
 				return authorizer.ConditionsEvaluationResultUnevaluatable()
@@ -116,7 +118,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 				Kind: "ConditionsMap",
 				CM: &snapCM{
 					Allow: []snapCondition{
-						{ID: "c", Condition: "c", Type: "opaque", Description: "all ok"},
+						{ID: "example.com/c", Condition: "c", Type: "example.com/opaque", Description: "all ok"},
 					},
 				},
 			},
@@ -136,7 +138,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 			builtinConditionsEvaluator: func(_ context.Context, condition authorizer.Condition, _ authorizer.ConditionsData) authorizer.ConditionEvaluationResult {
 				return authorizer.ConditionEvaluationResultBoolean(condition.GetCondition() == "c")
 			},
-			want: snapDecision{Kind: "Allow", Reason: `1.example.com: {condition "c" allowed the request}`},
+			want: snapDecision{Kind: "Allow", Reason: `1.example.com: {condition "example.com/c" allowed the request}`},
 		},
 		{
 			name: "builtin evaluation of union succeeds => Deny",
@@ -153,7 +155,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 			builtinConditionsEvaluator: func(_ context.Context, condition authorizer.Condition, _ authorizer.ConditionsData) authorizer.ConditionEvaluationResult {
 				return authorizer.ConditionEvaluationResultBoolean(condition.GetCondition() == "d")
 			},
-			want: snapDecision{Kind: "Deny", Reason: `1.example.com: {condition "d" denied the request}`},
+			want: snapDecision{Kind: "Deny", Reason: `1.example.com: {condition "example.com/d" denied the request}`},
 		},
 		{
 			// First CM has an opaque allow condition that cannot be simplified, so the union
@@ -171,7 +173,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 				),
 			),
 			builtinConditionsEvaluator: func(_ context.Context, condition authorizer.Condition, _ authorizer.ConditionsData) authorizer.ConditionEvaluationResult {
-				if condition.GetType() == "transparent" {
+				if condition.GetType() == "example.com/transparent" {
 					return authorizer.ConditionEvaluationResultBoolean(condition.GetCondition() == "c")
 				}
 				return authorizer.ConditionsEvaluationResultUnevaluatable()
@@ -182,14 +184,14 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 					{
 						Kind: "ConditionsMap",
 						CM: &snapCM{
-							Allow: []snapCondition{{ID: "a", Condition: "a", Type: "opaque"}},
+							Allow: []snapCondition{{ID: "example.com/a", Condition: "a", Type: "example.com/opaque"}},
 						},
 					},
 					{
 						Kind: "ConditionsMap",
 						CM: &snapCM{
-							Deny:  []snapCondition{{ID: "d", Condition: "d", Type: "transparent"}},
-							Allow: []snapCondition{{ID: "c", Condition: "c", Type: "transparent"}},
+							Deny:  []snapCondition{{ID: "example.com/d", Condition: "d", Type: "example.com/transparent"}},
+							Allow: []snapCondition{{ID: "example.com/c", Condition: "c", Type: "example.com/transparent"}},
 						},
 					},
 				},
@@ -212,7 +214,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 				authorizer.ConditionsAwareDecisionDeny("something later denies", nil),
 			),
 			builtinConditionsEvaluator: func(_ context.Context, condition authorizer.Condition, _ authorizer.ConditionsData) authorizer.ConditionEvaluationResult {
-				if condition.GetType() == "transparent" {
+				if condition.GetType() == "example.com/transparent" {
 					return authorizer.ConditionEvaluationResultBoolean(condition.GetCondition() == "c")
 				}
 				return authorizer.ConditionsEvaluationResultUnevaluatable()
@@ -224,8 +226,8 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 					{
 						Kind: "ConditionsMap",
 						CM: &snapCM{
-							Deny:  []snapCondition{{ID: "d", Condition: "d", Type: "opaque"}},
-							Allow: []snapCondition{{ID: "c", Condition: "c", Type: "transparent"}},
+							Deny:  []snapCondition{{ID: "example.com/d", Condition: "d", Type: "example.com/opaque"}},
+							Allow: []snapCondition{{ID: "example.com/c", Condition: "c", Type: "example.com/transparent"}},
 						},
 					},
 					{Kind: "Deny", Reason: "something later denies"},
@@ -245,7 +247,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 				authorizer.ConditionsAwareDecisionDeny("something later denies", nil),
 			),
 			builtinConditionsEvaluator: func(_ context.Context, condition authorizer.Condition, _ authorizer.ConditionsData) authorizer.ConditionEvaluationResult {
-				if condition.GetType() == "transparent" {
+				if condition.GetType() == "example.com/transparent" {
 					return authorizer.ConditionEvaluationResultBoolean(condition.GetCondition() == "allow-true")
 				}
 				return authorizer.ConditionsEvaluationResultUnevaluatable()
@@ -268,7 +270,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 				authorizer.ConditionsAwareDecisionAllow("something later allows", nil),
 			),
 			builtinConditionsEvaluator: func(_ context.Context, condition authorizer.Condition, _ authorizer.ConditionsData) authorizer.ConditionEvaluationResult {
-				if condition.GetType() == "transparent" {
+				if condition.GetType() == "example.com/transparent" {
 					return authorizer.ConditionEvaluationResultBoolean(condition.GetCondition() == "deny-true")
 				}
 				return authorizer.ConditionsEvaluationResultUnevaluatable()
@@ -286,7 +288,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 					effectCondition{
 						effect: effectDeny,
 						cond: authorizer.GenericCondition{
-							ID: "foo",
+							ID: "example.com/foo",
 							EvaluateFunc: func(ctx context.Context, data authorizer.ConditionsData) authorizer.ConditionEvaluationResult {
 								return authorizer.ConditionEvaluationResultBoolean(true)
 							},
@@ -300,7 +302,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 				),
 				authorizer.ConditionsAwareDecisionDeny("something later denies", nil),
 			),
-			want: snapDecision{Kind: "Deny", Reason: `0.example.com: {condition "foo" denied the request}`},
+			want: snapDecision{Kind: "Deny", Reason: `0.example.com: {condition "example.com/foo" denied the request}`},
 		},
 		{
 			name: "evaluateConditionFn can be nil, and refinement can still happen",
@@ -310,7 +312,7 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 					effectCondition{
 						effect: effectDeny,
 						cond: authorizer.GenericCondition{
-							ID: "foo",
+							ID: "example.com/foo",
 							EvaluateFunc: func(ctx context.Context, data authorizer.ConditionsData) authorizer.ConditionEvaluationResult {
 								return authorizer.ConditionEvaluationResultBoolean(false)
 							},
@@ -330,14 +332,14 @@ func TestPartiallyEvaluateConditionsAwareDecision(t *testing.T) {
 					{
 						Kind: "ConditionsMap",
 						CM: &snapCM{
-							Allow: []snapCondition{{ID: "c", Condition: "c", Type: "transparent"}},
+							Allow: []snapCondition{{ID: "example.com/c", Condition: "c", Type: "example.com/transparent"}},
 						},
 					},
 					{
 						Kind: "ConditionsMap",
 						CM: &snapCM{
-							Deny:  []snapCondition{{ID: "d", Condition: "d", Type: "opaque"}},
-							Allow: []snapCondition{{ID: "c", Condition: "c", Type: "transparent"}},
+							Deny:  []snapCondition{{ID: "example.com/d", Condition: "d", Type: "example.com/opaque"}},
+							Allow: []snapCondition{{ID: "example.com/c", Condition: "c", Type: "example.com/transparent"}},
 						},
 					},
 					{Kind: "Deny", Reason: "something later denies"},
@@ -438,5 +440,110 @@ func snapshotCondition(c authorizer.Condition) snapCondition {
 		Condition:   c.GetCondition(),
 		Type:        c.GetType(),
 		Description: c.GetDescription(),
+	}
+}
+
+func TestCouldBenefitFromBuiltinEvaluation(t *testing.T) {
+	known := authorizer.GenericCondition{ID: "example.com/known", Type: "example.com/known"}
+	opaque := authorizer.GenericCondition{ID: "example.com/opaque", Type: "example.com/opaque"}
+	opaque2 := authorizer.GenericCondition{ID: "example.com/opaque2", Type: "example.com/opaque"}
+	opaque3 := authorizer.GenericCondition{ID: "example.com/opaque3", Type: "example.com/opaque"}
+	recognizes := func(c authorizer.Condition) bool { return c.GetType() == known.Type }
+	conds := func(cs ...authorizer.Condition) []authorizer.Condition { return cs }
+	cm := authorizer.ConditionsAwareDecisionConditionsMap
+	noOpinion := authorizer.ConditionsAwareDecisionNoOpinion("", nil)
+	allow := authorizer.ConditionsAwareDecisionAllow("", nil)
+
+	tests := []struct {
+		name       string
+		decision   authorizer.ConditionsAwareDecision
+		recognizes func(authorizer.Condition) bool
+		want       bool
+	}{
+		{
+			name:     "recognized deny condition",
+			decision: cm(conds(opaque, known), nil, conds(opaque2)),
+			want:     true,
+		},
+		{
+			name:     "unrecognized deny conditions shadow recognized allow condition",
+			decision: cm(conds(opaque), nil, conds(known)),
+		},
+		{
+			name:     "unrecognized deny conditions shadow recognized noOpinion condition",
+			decision: cm(conds(opaque), conds(known), nil),
+		},
+		{
+			name:     "no deny conditions, recognized noOpinion condition",
+			decision: cm(nil, conds(known), conds(opaque)),
+			want:     true,
+		},
+		{
+			name:     "unrecognized noOpinion conditions shadow recognized allow condition",
+			decision: cm(nil, conds(opaque), conds(known)),
+		},
+		{
+			name:     "only allow conditions, recognized",
+			decision: cm(nil, nil, conds(opaque, known)),
+			want:     true,
+		},
+		{
+			name:     "nothing recognized",
+			decision: cm(conds(opaque), conds(opaque2), conds(opaque3)),
+		},
+		{
+			name:     "union: NoOpinion is skipped, first ConditionsMap recognized",
+			decision: unionDecision(noOpinion, cm(nil, nil, conds(known))),
+			want:     true,
+		},
+		{
+			name:     "union: first ConditionsMap unrecognized shadows later recognized ConditionsMap",
+			decision: unionDecision(cm(nil, nil, conds(opaque)), cm(nil, nil, conds(known))),
+		},
+		{
+			name:     "union: recognized ConditionsMap before Allow",
+			decision: unionDecision(cm(conds(known), nil, nil), allow),
+			want:     true,
+		},
+		{
+			name:     "union: unrecognized ConditionsMap before Allow",
+			decision: unionDecision(cm(conds(opaque), nil, nil), allow),
+		},
+		{
+			name:     "nested union: first ConditionsMap recognized",
+			decision: unionDecision(noOpinion, unionDecision(noOpinion, cm(nil, nil, conds(known))), cm(nil, nil, conds(opaque))),
+			want:     true,
+		},
+		{
+			name:     "nested union: first ConditionsMap unrecognized",
+			decision: unionDecision(unionDecision(noOpinion, cm(nil, nil, conds(opaque))), cm(nil, nil, conds(known))),
+		},
+		{
+			name:     "unconditional decision",
+			decision: allow,
+		},
+		{
+			name:       "recognizes nothing",
+			decision:   cm(nil, nil, conds(known)),
+			recognizes: func(authorizer.Condition) bool { return false },
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := recognizes
+			if tc.recognizes != nil {
+				r = tc.recognizes
+			}
+			// Guard against vacuous passes due to invalid decisions folding into an unconditional Deny.
+			if tc.decision.IsUnconditional() != (tc.name == "unconditional decision") {
+				t.Fatalf("unexpected decision under test: %+v", tc.decision)
+			}
+			if got := authorizer.CouldBenefitFromBuiltinEvaluation(tc.decision, r); got != tc.want {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if authorizer.CouldBenefitFromBuiltinEvaluation(cm(nil, nil, conds(known)), nil) {
+		t.Error("expected false for a nil recognizes function")
 	}
 }
