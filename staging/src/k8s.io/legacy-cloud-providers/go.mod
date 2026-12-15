@@ -18,7 +18,7 @@ require (
 	github.com/rubiojr/go-vhd v0.0.0-20200706105327-02e210299021
 	github.com/stretchr/testify v1.8.1
 	github.com/vmware/govmomi v0.30.6
-	golang.org/x/crypto v0.28.0
+	golang.org/x/crypto v0.33.0
 	golang.org/x/oauth2 v0.7.0
 	google.golang.org/api v0.114.0
 	gopkg.in/gcfg.v1 v1.2.3
@@ -79,9 +79,9 @@ require (
 	github.com/stretchr/objx v0.5.0 // indirect
 	go.opencensus.io v0.24.0 // indirect
 	golang.org/x/net v0.30.0 // indirect
-	golang.org/x/sys v0.26.0 // indirect
-	golang.org/x/term v0.25.0 // indirect
-	golang.org/x/text v0.19.0 // indirect
+	golang.org/x/sys v0.30.0 // indirect
+	golang.org/x/term v0.29.0 // indirect
+	golang.org/x/text v0.22.0 // indirect
 	golang.org/x/time v0.3.0 // indirect
 	google.golang.org/appengine v1.6.7 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20230525234030-28d5490b6b19 // indirect
@@ -102,6 +102,10 @@ replace (
 	github.com/rogpeppe/go-internal => github.com/rogpeppe/go-internal v1.14.1
 	golang.org/x/crypto => golang.org/x/crypto v0.24.0
 	golang.org/x/mod => golang.org/x/mod v0.20.0
+	golang.org/x/net => github.com/openshift-sustaining/net v0.35.0-sec.4
+	golang.org/x/sys => golang.org/x/sys v0.26.0
+	golang.org/x/term => golang.org/x/term v0.25.0
+	golang.org/x/text => golang.org/x/text v0.19.0
 	golang.org/x/tools => golang.org/x/tools v0.24.1
 	k8s.io/api => ../api
 	k8s.io/apimachinery => ../apimachinery
