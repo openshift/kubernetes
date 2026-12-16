@@ -631,7 +631,15 @@ func createClaim(ctx context.Context, cs clientset.Interface, t testsuites.Stora
 
 	if !t.DelayBinding {
 		pvcClaims := []*v1.PersistentVolumeClaim{claim}
+		// This wait is where immediate-binding specs stall when the mock driver
+		// never provisions, and the failure below reports only that the claim
+		// did not reach Bound. Record the sanitized state of this one claim
+		// while it still exists, whether the wait returns or Ginkgo interrupts
+		// the spec inside it. The collection is read-only, is a no-op when the
+		// claim binds, and never alters or replaces the error reported below.
+		reportBindFailure := deferCSIPVCBindFailureDiagnostics(cs, claim, csiPVCBindDefaultDiagnosticLimits())
 		_, err = e2epv.WaitForPVClaimBoundPhase(ctx, cs, pvcClaims, framework.ClaimProvisionTimeout)
+		reportBindFailure(ctx, err)
 		framework.ExpectNoError(err, "Failed waiting for PVC to be bound: %v", err)
 	}
 	return class, claim
