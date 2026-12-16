@@ -30,6 +30,10 @@ import (
 )
 
 func main() {
+	if invokedAsKubectl() {
+		runKubectl()
+		return
+	}
 	logs.InitLogs()
 	defer logs.FlushLogs()
 	pflag.CommandLine.SetNormalizeFunc(utilflag.WordSepNormalizeFunc)
@@ -130,18 +134,31 @@ func main() {
 	root := &cobra.Command{
 		Long: "Kubernetes tests extension for OpenShift",
 	}
-
 	commands := cmd.DefaultExtensionCommands(extensionRegistry)
 	initializeTestFramework := newTestFrameworkPreRunE(updateTestFrameworkForTests)
+	var cleanupKubectl func()
 	for _, command := range commands {
 		switch command.Name() {
 		case "run-suite", "run-test":
-			command.PreRunE = initializeTestFramework
+			command.PreRunE = func(command *cobra.Command, args []string) error {
+				path, cleanup, err := newKubectlLink()
+				if err != nil {
+					return err
+				}
+				cleanupKubectl = cleanup
+				framework.TestContext.KubectlPath = path
+				return initializeTestFramework(command, args)
+			}
 		}
 	}
 	root.AddCommand(commands...)
 
 	if err := func() error {
+		defer func() {
+			if cleanupKubectl != nil {
+				cleanupKubectl()
+			}
+		}()
 		return root.Execute()
 	}(); err != nil {
 		os.Exit(1)

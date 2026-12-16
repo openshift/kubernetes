@@ -19,6 +19,8 @@ package csinode
 import (
 	"context"
 
+	"sigs.k8s.io/structured-merge-diff/v7/fieldpath"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -29,7 +31,6 @@ import (
 	"k8s.io/kubernetes/pkg/apis/storage"
 	"k8s.io/kubernetes/pkg/apis/storage/validation"
 	"k8s.io/kubernetes/pkg/features"
-	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
 )
 
 // csiNodeStrategy implements behavior for CSINode objects
@@ -143,6 +144,11 @@ func dropDisabledCSINodeFields(newObj, oldObj *storage.CSINode) {
 	if !utilfeature.DefaultFeatureGate.Enabled(features.CSIVolumeHealth) {
 		if oldObj == nil || len(oldObj.Status.StorageHealth) == 0 {
 			newObj.Status.StorageHealth = nil
+		}
+	}
+	if !utilfeature.DefaultFeatureGate.Enabled(features.CSIControllerGetNodeInfo) {
+		if oldObj == nil || len(oldObj.Spec.DriverRegistrations) == 0 {
+			newObj.Spec.DriverRegistrations = nil
 		}
 	}
 }
