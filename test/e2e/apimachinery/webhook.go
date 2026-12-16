@@ -19,22 +19,28 @@ package apimachinery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	crdclientset "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/uuid"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
@@ -54,10 +60,11 @@ import (
 )
 
 const (
-	secretName      = "sample-webhook-secret"
-	deploymentName  = "sample-webhook-deployment"
-	serviceName     = "e2e-test-webhook"
-	roleBindingName = "webhook-auth-reader"
+	secretName           = "sample-webhook-secret"
+	deploymentName       = "sample-webhook-deployment"
+	serviceName          = "e2e-test-webhook"
+	roleBindingName      = "webhook-auth-reader"
+	webhookContainerName = "sample-webhook"
 
 	skipNamespaceLabelKey   = "skip-webhook-admission"
 	skipNamespaceLabelValue = "yes"
@@ -72,6 +79,16 @@ const (
 	failNamespaceBaseName   = "fail-closed-namespace"
 	addedLabelKey           = "added-label"
 	addedLabelValue         = "yes"
+)
+
+var (
+	// webhookPodLabels are the labels deployWebhookAndService puts on the webhook pods
+	// it creates. The failure diagnostics select on them directly, so that they can
+	// only ever report pods this spec created.
+	webhookPodLabels = labels.Set{"app": "sample-webhook", "webhook": "true"}
+	// webhookServiceSelector is the selector deployWebhookAndService puts on the webhook
+	// service. It has to select webhookPodLabels for the service to reach the webhook.
+	webhookServiceSelector = labels.Set{"webhook": "true"}
 )
 
 var _ = SIGDescribe("AdmissionWebhook [Privileged:ClusterAdmin]", func() {
@@ -677,6 +694,15 @@ var _ = SIGDescribe("AdmissionWebhook [Privileged:ClusterAdmin]", func() {
 			_, ok := created.Data["mutation-stage-1"]
 			return ok, nil
 		})
+		if err != nil {
+			// Record a best-effort, bounded snapshot of the webhook backend. It runs
+			// here, after the wait above has already given up and before the assertion
+			// below fails the spec, so that the AfterEach has not yet removed the webhook
+			// deployment, service and endpoints. It does not retry the mutation, relax
+			// any webhook timeout or alter err, and it reports its own duration so that
+			// the time it takes is not read as part of the wait.
+			logWebhookBackendDiagnostics(ctx, f, servicePort, containerPort)
+		}
 		framework.ExpectNoError(err, "Waiting for configMap in namespace %s to be mutated", f.Namespace.Name)
 
 		ginkgo.By("Deleting the collection of validation webhooks")
@@ -1066,7 +1092,7 @@ func deployWebhookAndService(ctx context.Context, f *framework.Framework, image 
 	framework.ExpectNoError(err, "creating secret %q in namespace %q", secretName, namespace)
 
 	// Create the deployment of the webhook
-	podLabels := map[string]string{"app": "sample-webhook", "webhook": "true"}
+	podLabels := maps.Clone(webhookPodLabels)
 	replicas := int32(1)
 	mounts := []v1.VolumeMount{
 		{
@@ -1085,7 +1111,7 @@ func deployWebhookAndService(ctx context.Context, f *framework.Framework, image 
 	}
 	containers := []v1.Container{
 		{
-			Name:         "sample-webhook",
+			Name:         webhookContainerName,
 			VolumeMounts: mounts,
 			Args: []string{
 				"webhook",
@@ -1125,7 +1151,7 @@ func deployWebhookAndService(ctx context.Context, f *framework.Framework, image 
 
 	ginkgo.By("Deploying the webhook service")
 
-	serviceLabels := map[string]string{"webhook": "true"}
+	serviceLabels := maps.Clone(webhookServiceSelector)
 	service := &v1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: namespace,
@@ -1149,6 +1175,536 @@ func deployWebhookAndService(ctx context.Context, f *framework.Framework, image 
 	ginkgo.By("Verifying the service has paired with the endpoint")
 	err = framework.WaitForServiceEndpointsNum(ctx, client, namespace, serviceName, 1, 1*time.Second, 30*time.Second)
 	framework.ExpectNoError(err, "waiting for service %s/%s have %d endpoint", namespace, serviceName, 1)
+}
+
+// Bounds for the best-effort diagnostics emitted by logWebhookBackendDiagnostics.
+// Together with the fixed set of fields each snapshot carries, they keep the extra API
+// traffic short lived and the extra test output small, so that a failing spec stays
+// readable and the diagnostics cannot become a second source of timeouts.
+const (
+	webhookDiagnosticsTimeout  = 15 * time.Second
+	webhookDiagnosticsMaxItems = 5
+
+	// webhookDiagnosticNoReason is reported when a status carries no reason at all.
+	webhookDiagnosticNoReason = "None"
+	// webhookDiagnosticOtherReason is reported in place of any reason that is not in
+	// webhookDiagnosticReasons.
+	webhookDiagnosticOtherReason = "Other"
+	// webhookDiagnosticNamedPort is reported in place of a named target port, whose
+	// name is chosen by whoever wrote the service.
+	webhookDiagnosticNamedPort = "named"
+)
+
+// The closed sets of tokens the diagnostics may publish verbatim. Condition types,
+// reasons and phases are free-form strings in the Kubernetes API rather than validated
+// enumerations, and an apiserver may return a status reason this client does not know,
+// so anything outside these sets is reported as webhookDiagnosticOtherReason. That
+// keeps the content of a report fixed rather than merely bounded, which matters because
+// a spec failure is published as a public CI artifact.
+//
+// The controller and kubelet values are reproduced as literals on purpose: their
+// upstream definitions are not importable from test/e2e. An entry that falls out of
+// date degrades to "Other" instead of publishing an arbitrary string.
+var (
+	webhookDiagnosticReasons = sets.New(
+		// Container waiting reasons set by the kubelet.
+		"ContainerCreating", "PodInitializing", "CrashLoopBackOff", "ImagePullBackOff",
+		"ErrImagePull", "ErrImageNeverPull", "InvalidImageName", "ImageInspectError",
+		"RegistryUnavailable", "CreateContainerConfigError", "CreateContainerError",
+		"RunContainerError", "CreatePodSandboxError", "ConfigPodSandboxError",
+		"PreStartHookError", "PostStartHookError", "KillContainerError",
+		// Container terminated reasons set by the kubelet.
+		"Completed", "Error", "OOMKilled", "ContainerStatusUnknown",
+		// Pod condition reasons.
+		"ContainersNotReady", "ContainersNotInitialized", "UnknownContainerStatuses",
+		"PodCompleted", "PodFailed", "ReadinessGatesNotReady", "Unschedulable",
+		"SchedulingGated", "SchedulerError", "PreemptionByScheduler",
+		// Deployment and replicaset condition reasons.
+		"MinimumReplicasAvailable", "MinimumReplicasUnavailable", "NewReplicaSetAvailable",
+		"NewReplicaSetCreated", "FoundNewReplicaSet", "ReplicaSetUpdated",
+		"ProgressDeadlineExceeded", "DeploymentPaused", "DeploymentResumed",
+		"ReplicaSetCreateError", "FailedCreate", "FailedDelete",
+		// Status reasons the apiserver can return for the lookups made below.
+		string(metav1.StatusReasonBadRequest), string(metav1.StatusReasonUnauthorized),
+		string(metav1.StatusReasonForbidden), string(metav1.StatusReasonNotFound),
+		string(metav1.StatusReasonAlreadyExists), string(metav1.StatusReasonConflict),
+		string(metav1.StatusReasonGone), string(metav1.StatusReasonInvalid),
+		string(metav1.StatusReasonServerTimeout), string(metav1.StatusReasonTimeout),
+		string(metav1.StatusReasonTooManyRequests), string(metav1.StatusReasonMethodNotAllowed),
+		string(metav1.StatusReasonNotAcceptable), string(metav1.StatusReasonRequestEntityTooLarge),
+		string(metav1.StatusReasonUnsupportedMediaType), string(metav1.StatusReasonInternalError),
+		string(metav1.StatusReasonExpired), string(metav1.StatusReasonServiceUnavailable),
+		string(metav1.StatusReasonStoreReadError),
+	)
+
+	// webhookDiagnosticConditionTypes holds the condition types of the two kinds the
+	// diagnostics read. A readiness gate lets a pod spec name any condition type, and
+	// deployment status conditions are not validated at all.
+	webhookDiagnosticConditionTypes = sets.New(
+		string(appsv1.DeploymentAvailable), string(appsv1.DeploymentProgressing),
+		string(appsv1.DeploymentReplicaFailure),
+		string(v1.PodReady), string(v1.PodInitialized), string(v1.ContainersReady),
+		string(v1.PodScheduled), string(v1.PodReadyToStartContainers),
+		string(v1.DisruptionTarget), string(v1.PodResizePending), string(v1.PodResizeInProgress),
+	)
+
+	// webhookDiagnosticConditionStatuses holds the three condition statuses.
+	webhookDiagnosticConditionStatuses = sets.New(
+		string(v1.ConditionTrue), string(v1.ConditionFalse), string(v1.ConditionUnknown),
+	)
+
+	// webhookDiagnosticPodPhases holds the five pod phases.
+	webhookDiagnosticPodPhases = sets.New(
+		string(v1.PodPending), string(v1.PodRunning), string(v1.PodSucceeded),
+		string(v1.PodFailed), string(v1.PodUnknown),
+	)
+
+	// webhookDiagnosticContainerNames holds the container name deployWebhookAndService
+	// gives the webhook, which is the only container the diagnostics expect to see.
+	webhookDiagnosticContainerNames = sets.New(webhookContainerName)
+
+	// webhookDiagnosticProtocols holds the three transport protocols a port can name.
+	webhookDiagnosticProtocols = sets.New(
+		string(v1.ProtocolTCP), string(v1.ProtocolUDP), string(v1.ProtocolSCTP),
+	)
+
+	// webhookDiagnosticAddressTypes holds the three EndpointSlice address types.
+	webhookDiagnosticAddressTypes = sets.New(
+		string(discoveryv1.AddressTypeIPv4), string(discoveryv1.AddressTypeIPv6),
+		string(discoveryv1.AddressTypeFQDN),
+	)
+)
+
+// webhookDeploymentSnapshot is the subset of deployment status the diagnostics report.
+type webhookDeploymentSnapshot struct {
+	Generation          int64
+	ObservedGeneration  int64
+	DesiredReplicas     int32
+	Replicas            int32
+	UpdatedReplicas     int32
+	ReadyReplicas       int32
+	AvailableReplicas   int32
+	UnavailableReplicas int32
+	Conditions          []string
+}
+
+// webhookPodSnapshot is the subset of pod status the diagnostics report. The pods are
+// selected by label, so none of them is guaranteed to be owned by this spec and none is
+// identified by name; they are reported positionally.
+type webhookPodSnapshot struct {
+	Phase      string
+	Deleting   bool
+	Conditions []string
+	Containers []string
+}
+
+// webhookServiceSnapshot is the subset of service spec the diagnostics report.
+type webhookServiceSnapshot struct {
+	ExpectedPort           int32
+	ExpectedTargetPort     int32
+	Ports                  []string
+	SelectsWebhookPods     bool
+	MatchesExpectedMapping bool
+}
+
+// webhookEndpointSliceSnapshot is the subset of EndpointSlice state the diagnostics
+// report. The slices are selected by label, so none of them is guaranteed to be owned
+// by this spec and none is identified by name; they are reported positionally.
+type webhookEndpointSliceSnapshot struct {
+	AddressType string
+	Ports       []string
+	Endpoints   []string
+}
+
+// logWebhookBackendDiagnostics emits a bounded, best-effort snapshot of the resources
+// deployWebhookAndService created for this spec: deployment and pod readiness, restart
+// counts and container state, the service port mapping, and the conditions of the
+// EndpointSlices that back the service.
+//
+// It is only meant to be called on a failure path, before the assertion that fails the
+// spec and before the AfterEach tears those resources down, so that a failure report
+// records what the webhook backend looked like at the time. It does not diagnose a
+// cause; it records state for a human to read.
+//
+// It never fails the spec, never retries the operation that failed and never changes
+// the error, the webhook timeout or the assertion that follows it. Every lookup error
+// it hits is reported as an operation and a status reason and then ignored.
+//
+// Only the enumerated status fields of those snapshots are reported. Container logs,
+// free-form condition and container messages, node identifiers, raw API errors, label
+// selectors and whole API objects are deliberately not reported, because a spec failure
+// is published as a public CI artifact.
+func logWebhookBackendDiagnostics(ctx context.Context, f *framework.Framework, servicePort, containerPort int32) {
+	client := f.ClientSet
+	namespace := f.Namespace.Name
+
+	if err := ctx.Err(); err != nil {
+		framework.Logf("Webhook diagnostics: skipped, the spec context is already done (reason=%s)", webhookDiagnosticReasonForError(err))
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, webhookDiagnosticsTimeout)
+	defer cancel()
+
+	// The namespace is not repeated here: the assertion that follows the diagnostics
+	// already names it.
+	framework.Logf("Webhook diagnostics: recording the state of the webhook backend (best effort)")
+	start := time.Now()
+	defer func() {
+		// Reported separately so that it is never mistaken for part of the mutation
+		// wait: this time is spent after that wait has already failed.
+		framework.Logf("Webhook diagnostics: recorded in %v, after the mutation wait had already failed and outside any webhook timeout", time.Since(start))
+	}()
+
+	logWebhookDeploymentDiagnostics(ctx, client, namespace)
+	logWebhookServiceDiagnostics(ctx, client, namespace, servicePort, containerPort)
+	logWebhookPodDiagnostics(ctx, client, namespace)
+	logWebhookEndpointSliceDiagnostics(ctx, client, namespace)
+}
+
+// webhookDiagnosticReport is a capped set of snapshots together with the totals it was
+// taken from, so that a reader can tell a short report apart from a truncated one.
+type webhookDiagnosticReport[T any] struct {
+	Total     int
+	Omitted   int
+	Snapshots []T
+}
+
+// collectWebhookDeploymentSnapshot reads the status of the webhook deployment.
+func collectWebhookDeploymentSnapshot(ctx context.Context, client clientset.Interface, namespace string) (webhookDeploymentSnapshot, error) {
+	deployment, err := client.AppsV1().Deployments(namespace).Get(ctx, deploymentName, metav1.GetOptions{})
+	if err != nil {
+		return webhookDeploymentSnapshot{}, err
+	}
+	return newWebhookDeploymentSnapshot(deployment), nil
+}
+
+// collectWebhookServiceSnapshot reads the port mapping of the webhook service.
+func collectWebhookServiceSnapshot(ctx context.Context, client clientset.Interface, namespace string, servicePort, containerPort int32) (webhookServiceSnapshot, error) {
+	service, err := client.CoreV1().Services(namespace).Get(ctx, serviceName, metav1.GetOptions{})
+	if err != nil {
+		return webhookServiceSnapshot{}, err
+	}
+	return newWebhookServiceSnapshot(service, servicePort, containerPort), nil
+}
+
+// collectWebhookPodSnapshots reads the webhook pods. It selects on the labels
+// deployWebhookAndService applies, so it can only report pods this spec created, and it
+// still finds them when the failure is that the service does not select them.
+func collectWebhookPodSnapshots(ctx context.Context, client clientset.Interface, namespace string) (webhookDiagnosticReport[webhookPodSnapshot], error) {
+	podList, err := client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: webhookPodLabels.String(),
+	})
+	if err != nil {
+		return webhookDiagnosticReport[webhookPodSnapshot]{}, err
+	}
+	pods, omitted := capWebhookDiagnosticItems(podList.Items)
+	report := webhookDiagnosticReport[webhookPodSnapshot]{Total: len(podList.Items), Omitted: omitted}
+	for i := range pods {
+		report.Snapshots = append(report.Snapshots, newWebhookPodSnapshot(&pods[i]))
+	}
+	return report, nil
+}
+
+// collectWebhookEndpointSliceSnapshots reads the EndpointSlices that back the webhook
+// service. Their readiness is one signal of whether the apiserver can reach the webhook
+// backend, not the whole answer.
+func collectWebhookEndpointSliceSnapshots(ctx context.Context, client clientset.Interface, namespace string) (webhookDiagnosticReport[webhookEndpointSliceSnapshot], error) {
+	sliceList, err := client.DiscoveryV1().EndpointSlices(namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: labels.Set{discoveryv1.LabelServiceName: serviceName}.String(),
+	})
+	if err != nil {
+		return webhookDiagnosticReport[webhookEndpointSliceSnapshot]{}, err
+	}
+	slices, omitted := capWebhookDiagnosticItems(sliceList.Items)
+	report := webhookDiagnosticReport[webhookEndpointSliceSnapshot]{Total: len(sliceList.Items), Omitted: omitted}
+	for i := range slices {
+		report.Snapshots = append(report.Snapshots, newWebhookEndpointSliceSnapshot(&slices[i]))
+	}
+	return report, nil
+}
+
+// logWebhookDeploymentDiagnostics reports the status of the webhook deployment.
+func logWebhookDeploymentDiagnostics(ctx context.Context, client clientset.Interface, namespace string) {
+	snapshot, err := collectWebhookDeploymentSnapshot(ctx, client, namespace)
+	if err != nil {
+		logWebhookDiagnosticFailure("get the webhook deployment", err)
+		return
+	}
+	framework.Logf("Webhook diagnostics: deployment %+v", snapshot)
+}
+
+// logWebhookServiceDiagnostics reports the port mapping of the webhook service.
+func logWebhookServiceDiagnostics(ctx context.Context, client clientset.Interface, namespace string, servicePort, containerPort int32) {
+	snapshot, err := collectWebhookServiceSnapshot(ctx, client, namespace, servicePort, containerPort)
+	if err != nil {
+		logWebhookDiagnosticFailure("get the webhook service", err)
+		return
+	}
+	framework.Logf("Webhook diagnostics: service %+v", snapshot)
+}
+
+// logWebhookPodDiagnostics reports the readiness, restart counts and container state of
+// the webhook pods.
+func logWebhookPodDiagnostics(ctx context.Context, client clientset.Interface, namespace string) {
+	report, err := collectWebhookPodSnapshots(ctx, client, namespace)
+	if err != nil {
+		logWebhookDiagnosticFailure("list the webhook pods", err)
+		return
+	}
+	framework.Logf("Webhook diagnostics: %d webhook pod(s) exist, %d omitted", report.Total, report.Omitted)
+	for i, snapshot := range report.Snapshots {
+		framework.Logf("Webhook diagnostics: pod[%d] %+v", i, snapshot)
+	}
+}
+
+// logWebhookEndpointSliceDiagnostics reports the conditions of the EndpointSlices that
+// back the webhook service.
+func logWebhookEndpointSliceDiagnostics(ctx context.Context, client clientset.Interface, namespace string) {
+	report, err := collectWebhookEndpointSliceSnapshots(ctx, client, namespace)
+	if err != nil {
+		logWebhookDiagnosticFailure("list the webhook endpointslices", err)
+		return
+	}
+	framework.Logf("Webhook diagnostics: %d endpointslice(s) back the webhook service, %d omitted", report.Total, report.Omitted)
+	for i, snapshot := range report.Snapshots {
+		framework.Logf("Webhook diagnostics: endpointslice[%d] %+v", i, snapshot)
+	}
+}
+
+// newWebhookDeploymentSnapshot records the replica counts and conditions of a webhook
+// deployment. Condition messages are deliberately left out.
+func newWebhookDeploymentSnapshot(deployment *appsv1.Deployment) webhookDeploymentSnapshot {
+	status := deployment.Status
+	snapshot := webhookDeploymentSnapshot{
+		Generation:          deployment.Generation,
+		ObservedGeneration:  status.ObservedGeneration,
+		DesiredReplicas:     ptr.Deref(deployment.Spec.Replicas, 0),
+		Replicas:            status.Replicas,
+		UpdatedReplicas:     status.UpdatedReplicas,
+		ReadyReplicas:       status.ReadyReplicas,
+		AvailableReplicas:   status.AvailableReplicas,
+		UnavailableReplicas: status.UnavailableReplicas,
+	}
+	conditions, omitted := capWebhookDiagnosticItems(status.Conditions)
+	for _, condition := range conditions {
+		snapshot.Conditions = append(snapshot.Conditions, webhookDiagnosticCondition(
+			string(condition.Type), string(condition.Status), condition.Reason))
+	}
+	snapshot.Conditions = appendWebhookDiagnosticOmission(snapshot.Conditions, omitted, "condition")
+	return snapshot
+}
+
+// newWebhookPodSnapshot records the readiness, restart counts and container state of a
+// webhook pod. The node it runs on, and condition and container messages, are
+// deliberately left out.
+func newWebhookPodSnapshot(pod *v1.Pod) webhookPodSnapshot {
+	snapshot := webhookPodSnapshot{
+		Phase:    webhookDiagnosticToken(string(pod.Status.Phase), webhookDiagnosticPodPhases),
+		Deleting: pod.DeletionTimestamp != nil,
+	}
+	conditions, omittedConditions := capWebhookDiagnosticItems(pod.Status.Conditions)
+	for _, condition := range conditions {
+		snapshot.Conditions = append(snapshot.Conditions, webhookDiagnosticCondition(
+			string(condition.Type), string(condition.Status), condition.Reason))
+	}
+	snapshot.Conditions = appendWebhookDiagnosticOmission(snapshot.Conditions, omittedConditions, "condition")
+
+	containerStatuses, omittedContainers := capWebhookDiagnosticItems(pod.Status.ContainerStatuses)
+	for _, containerStatus := range containerStatuses {
+		snapshot.Containers = append(snapshot.Containers,
+			fmt.Sprintf("%s ready=%t started=%t restarts=%d state=%s lastState=%s",
+				webhookDiagnosticToken(containerStatus.Name, webhookDiagnosticContainerNames),
+				containerStatus.Ready, ptr.Deref(containerStatus.Started, false),
+				containerStatus.RestartCount,
+				webhookContainerStateSummary(containerStatus.State),
+				webhookContainerStateSummary(containerStatus.LastTerminationState)))
+	}
+	snapshot.Containers = appendWebhookDiagnosticOmission(snapshot.Containers, omittedContainers, "container")
+	return snapshot
+}
+
+// newWebhookServiceSnapshot records the port mapping of the webhook service and whether
+// it matches what the spec expects. The selector itself is not reported, only whether it
+// selects the pods deployWebhookAndService created.
+func newWebhookServiceSnapshot(service *v1.Service, expectedPort, expectedTargetPort int32) webhookServiceSnapshot {
+	snapshot := webhookServiceSnapshot{
+		ExpectedPort:       expectedPort,
+		ExpectedTargetPort: expectedTargetPort,
+	}
+	if selector := service.Spec.Selector; len(selector) > 0 {
+		snapshot.SelectsWebhookPods = labels.Set(selector).AsSelector().Matches(webhookPodLabels)
+	}
+	for _, port := range service.Spec.Ports {
+		// The expected mapping is checked over every port, so that capping the reported
+		// list cannot change the verdict.
+		if port.Port == expectedPort && port.TargetPort == intstr.FromInt32(expectedTargetPort) {
+			snapshot.MatchesExpectedMapping = true
+		}
+	}
+	ports, omittedPorts := capWebhookDiagnosticItems(service.Spec.Ports)
+	for _, port := range ports {
+		snapshot.Ports = append(snapshot.Ports,
+			fmt.Sprintf("%d/%s->%s", port.Port,
+				webhookDiagnosticToken(string(port.Protocol), webhookDiagnosticProtocols),
+				webhookDiagnosticTargetPort(port.TargetPort)))
+	}
+	snapshot.Ports = appendWebhookDiagnosticOmission(snapshot.Ports, omittedPorts, "port")
+	return snapshot
+}
+
+// newWebhookEndpointSliceSnapshot records the ports of an EndpointSlice and the
+// readiness conditions of the endpoints it holds. Endpoint addresses and target
+// references are not reported.
+func newWebhookEndpointSliceSnapshot(slice *discoveryv1.EndpointSlice) webhookEndpointSliceSnapshot {
+	snapshot := webhookEndpointSliceSnapshot{
+		AddressType: webhookDiagnosticToken(string(slice.AddressType), webhookDiagnosticAddressTypes),
+	}
+	ports, omittedPorts := capWebhookDiagnosticItems(slice.Ports)
+	for _, port := range ports {
+		snapshot.Ports = append(snapshot.Ports,
+			fmt.Sprintf("%d/%s", ptr.Deref(port.Port, 0),
+				webhookDiagnosticToken(string(ptr.Deref(port.Protocol, "")), webhookDiagnosticProtocols)))
+	}
+	snapshot.Ports = appendWebhookDiagnosticOmission(snapshot.Ports, omittedPorts, "port")
+
+	endpoints, omittedEndpoints := capWebhookDiagnosticItems(slice.Endpoints)
+	for i := range endpoints {
+		// Endpoints are identified by position only. The target reference names an
+		// object this spec does not own and is not needed to read readiness.
+		conditions := endpoints[i].Conditions
+		snapshot.Endpoints = append(snapshot.Endpoints,
+			fmt.Sprintf("[%d] ready=%s serving=%s terminating=%s", i,
+				formatWebhookDiagnosticBool(conditions.Ready),
+				formatWebhookDiagnosticBool(conditions.Serving),
+				formatWebhookDiagnosticBool(conditions.Terminating)))
+	}
+	snapshot.Endpoints = appendWebhookDiagnosticOmission(snapshot.Endpoints, omittedEndpoints, "endpoint")
+	return snapshot
+}
+
+// logWebhookDiagnosticFailure reports that one diagnostic lookup did not succeed. The
+// raw error is not reported, because a server-side message can quote request detail.
+func logWebhookDiagnosticFailure(operation string, err error) {
+	framework.Logf("Webhook diagnostics: could not %s (reason=%s, code=%d)",
+		operation, webhookDiagnosticReasonForError(err), webhookDiagnosticCodeForError(err))
+}
+
+// webhookDiagnosticReasonForError renders the reason of a failed lookup as one of the
+// fixed tokens of webhookDiagnosticReason rather than the error text. A status reason
+// the apiserver returns but this client does not recognise becomes
+// webhookDiagnosticOtherReason.
+func webhookDiagnosticReasonForError(err error) string {
+	switch {
+	case err == nil:
+		return webhookDiagnosticNoReason
+	case errors.Is(err, context.DeadlineExceeded):
+		return "DiagnosticTimeout"
+	case errors.Is(err, context.Canceled):
+		return "DiagnosticCanceled"
+	}
+	if reason := apierrors.ReasonForError(err); reason != metav1.StatusReasonUnknown {
+		return webhookDiagnosticReason(string(reason))
+	}
+	return "Unknown"
+}
+
+// webhookDiagnosticCodeForError returns the HTTP status code of a failed lookup, or 0
+// when the error did not come from the apiserver.
+func webhookDiagnosticCodeForError(err error) int32 {
+	var status apierrors.APIStatus
+	if errors.As(err, &status) {
+		return status.Status().Code
+	}
+	return 0
+}
+
+// webhookContainerStateSummary renders a container state as its kind plus the
+// enumerated fields that explain an unready webhook backend. The state message is
+// deliberately left out.
+func webhookContainerStateSummary(state v1.ContainerState) string {
+	switch {
+	case state.Running != nil:
+		return "Running"
+	case state.Waiting != nil:
+		return fmt.Sprintf("Waiting(%s)", webhookDiagnosticReason(state.Waiting.Reason))
+	case state.Terminated != nil:
+		return fmt.Sprintf("Terminated(%s,exitCode=%d,signal=%d)",
+			webhookDiagnosticReason(state.Terminated.Reason), state.Terminated.ExitCode, state.Terminated.Signal)
+	default:
+		return "None"
+	}
+}
+
+// capWebhookDiagnosticItems returns the first webhookDiagnosticsMaxItems entries of
+// items and how many entries it left out, so that every repeated field of the
+// diagnostics is bounded by construction rather than by what the fixture happens to
+// create.
+func capWebhookDiagnosticItems[T any](items []T) (capped []T, omitted int) {
+	if len(items) <= webhookDiagnosticsMaxItems {
+		return items, 0
+	}
+	return items[:webhookDiagnosticsMaxItems], len(items) - webhookDiagnosticsMaxItems
+}
+
+// appendWebhookDiagnosticOmission notes how many entries a capped list left out.
+func appendWebhookDiagnosticOmission(entries []string, omitted int, noun string) []string {
+	if omitted == 0 {
+		return entries
+	}
+	return append(entries, fmt.Sprintf("(%d further %s(s) omitted)", omitted, noun))
+}
+
+// webhookDiagnosticReason renders a reason as one of the fixed tokens the diagnostics
+// are allowed to publish.
+//
+// Condition and container reasons are free-form strings in the API, not a closed
+// enumeration, and the apiserver may return a status reason this client does not know.
+// A spec failure is published as a public CI artifact, so a reason is only printed when
+// it is one of the values this file names; everything else becomes
+// webhookDiagnosticOtherReason, which keeps the content of the report fixed rather than
+// merely bounded.
+func webhookDiagnosticReason(reason string) string {
+	return webhookDiagnosticToken(reason, webhookDiagnosticReasons)
+}
+
+// webhookDiagnosticCondition renders one condition, tokenising each of its three
+// free-form parts.
+func webhookDiagnosticCondition(conditionType, status, reason string) string {
+	return fmt.Sprintf("%s=%s(%s)",
+		webhookDiagnosticToken(conditionType, webhookDiagnosticConditionTypes),
+		webhookDiagnosticToken(status, webhookDiagnosticConditionStatuses),
+		webhookDiagnosticReason(reason))
+}
+
+// webhookDiagnosticTargetPort renders a service target port. A numeric target port is
+// a number, but a named one is a free-form string chosen by whoever wrote the service,
+// so only the fact that the port is named is reported.
+func webhookDiagnosticTargetPort(target intstr.IntOrString) string {
+	if target.Type == intstr.Int {
+		return strconv.Itoa(target.IntValue())
+	}
+	return webhookDiagnosticNamedPort
+}
+
+// webhookDiagnosticToken renders an API-sourced string as one of the fixed tokens of
+// allowed, so that no server-controlled text is ever published.
+func webhookDiagnosticToken(value string, allowed sets.Set[string]) string {
+	if value == "" {
+		return webhookDiagnosticNoReason
+	}
+	if allowed.Has(value) {
+		return value
+	}
+	return webhookDiagnosticOtherReason
+}
+
+// formatWebhookDiagnosticBool renders an optional boolean condition without losing the
+// difference between false and unset.
+func formatWebhookDiagnosticBool(value *bool) string {
+	if value == nil {
+		return "unset"
+	}
+	return strconv.FormatBool(*value)
 }
 
 func registerWebhook(ctx context.Context, f *framework.Framework, markersNamespaceName string, configName string, certCtx *certContext, servicePort int32) {
