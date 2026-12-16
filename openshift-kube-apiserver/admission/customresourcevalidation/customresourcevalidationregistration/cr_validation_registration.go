@@ -11,6 +11,7 @@ import (
 	"k8s.io/kubernetes/openshift-kube-apiserver/admission/customresourcevalidation/console"
 	"k8s.io/kubernetes/openshift-kube-apiserver/admission/customresourcevalidation/dns"
 	"k8s.io/kubernetes/openshift-kube-apiserver/admission/customresourcevalidation/features"
+	"k8s.io/kubernetes/openshift-kube-apiserver/admission/customresourcevalidation/globalpullcredential"
 	"k8s.io/kubernetes/openshift-kube-apiserver/admission/customresourcevalidation/image"
 	"k8s.io/kubernetes/openshift-kube-apiserver/admission/customresourcevalidation/kubecontrollermanager"
 	"k8s.io/kubernetes/openshift-kube-apiserver/admission/customresourcevalidation/network"
@@ -29,6 +30,7 @@ var AllCustomResourceValidators = []string{
 	apiserver.PluginName,
 	authentication.PluginName,
 	features.PluginName,
+	globalpullcredential.PluginName,
 	console.PluginName,
 	dns.PluginName,
 	image.PluginName,
@@ -57,6 +59,8 @@ func RegisterCustomResourceValidation(plugins *admission.Plugins) {
 	apiserver.Register(plugins)
 	authentication.Register(plugins)
 	features.Register(plugins)
+	// This plugin validates the config.openshift.io/v1alpha1 GlobalPullCredential resources.
+	globalpullcredential.Register(plugins)
 	console.Register(plugins)
 	dns.Register(plugins)
 	image.Register(plugins)
