@@ -220,7 +220,6 @@ func newValidator(t *testing.T, infra *configv1.Infrastructure, ready func() boo
 		infraConfigLister:     fakeInfraConfigLister(infra),
 		infraConfigListSynced: ready,
 	}
-	m.SetReadyFunc(ready)
 	if err := m.ValidateInitialization(); err != nil {
 		t.Fatalf("ValidateInitialization: %v", err)
 	}

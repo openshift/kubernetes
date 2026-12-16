@@ -60,7 +60,6 @@ func (a *managedNodeValidate) SetExternalKubeClientSet(client kubernetes.Interfa
 func (a *managedNodeValidate) SetInfraInformer(informer configv1informer.InfrastructureInformer) {
 	a.infraConfigLister = informer.Lister()
 	a.infraConfigListSynced = informer.Informer().HasSynced
-	a.SetReadyFunc(informer.Informer().HasSynced)
 }
 
 func (a *managedNodeValidate) ValidateInitialization() error {
