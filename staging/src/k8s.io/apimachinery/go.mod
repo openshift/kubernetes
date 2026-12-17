@@ -40,7 +40,7 @@ require (
 	github.com/onsi/gomega v1.23.0 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pmezard/go-difflib v1.0.0 // indirect
-	golang.org/x/text v0.19.0 // indirect
+	golang.org/x/text v0.22.0 // indirect
 	google.golang.org/protobuf v1.33.0 // indirect
 	gopkg.in/check.v1 v1.0.0-20200227125254-8fa46927fb4f // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
@@ -50,6 +50,10 @@ require (
 replace (
 	github.com/onsi/ginkgo/v2 => github.com/openshift/onsi-ginkgo/v2 v2.4.1-0.20221214150008-e73634cb3870
 	golang.org/x/crypto => golang.org/x/crypto v0.24.0
+	golang.org/x/net => github.com/openshift-sustaining/net v0.35.0-sec.4
+	golang.org/x/sys => golang.org/x/sys v0.26.0
+	golang.org/x/term => golang.org/x/term v0.25.0
+	golang.org/x/text => golang.org/x/text v0.19.0
 	golang.org/x/tools => golang.org/x/tools v0.24.1
 	k8s.io/apimachinery => ../apimachinery
 )
