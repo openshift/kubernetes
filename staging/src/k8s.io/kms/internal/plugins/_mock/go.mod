@@ -26,4 +26,4 @@ replace (
 	k8s.io/kms => ../../../../kms
 )
 
-replace golang.org/x/net => github.com/openshift-priv/golang-net v0.0.0-20240328074913-6c33ef4f7dac
+replace golang.org/x/net => github.com/openshift-sustaining/net v0.35.0-sec.4
