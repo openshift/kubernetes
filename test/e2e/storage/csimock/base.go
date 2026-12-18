@@ -144,6 +144,18 @@ const (
 
 	csiNodeExpandSecretKey          = "csi.storage.k8s.io/node-expand-secret-name"
 	csiNodeExpandSecretNamespaceKey = "csi.storage.k8s.io/node-expand-secret-namespace"
+
+	// csiMockDriverPodName is the pod of the single-replica csi-mockplugin
+	// StatefulSet deployed by both mock driver manifests, so the name is stable.
+	// The same literal is used by the mock driver itself in
+	// test/e2e/storage/drivers/csi.go.
+	csiMockDriverPodName = "csi-mockplugin-0"
+
+	// csiMockRegistrationDiagnosticsTimeout bounds the two extra object reads that
+	// are done when the mock driver fails to register. It is generous for two single
+	// object GETs and short enough to stay well inside the ginkgo interrupt grace
+	// period, which matters because the reads ignore cancellation of the spec.
+	csiMockRegistrationDiagnosticsTimeout = 10 * time.Second
 )
 
 var (
@@ -222,6 +234,9 @@ func (m *mockDriverSetup) init(ctx context.Context, tp testParameters) {
 	// Wait for the CSIDriver actually get deployed and CSINode object to be generated.
 	// This indicates the mock CSI driver pod is up and running healthy.
 	err = drivers.WaitForCSIDriverRegistrationOnNode(ctx, m.config.ClientNodeSelection.Name, m.config.GetUniqueDriverName(), m.cs)
+	if err != nil {
+		logCSIDriverRegistrationFailureState(ctx, m.cs, m.config.DriverNamespace, m.config.ClientNodeSelection.Name, m.config.GetUniqueDriverName())
+	}
 	framework.ExpectNoError(err, "Failed to register CSIDriver %v", m.config.GetUniqueDriverName())
 }
 
@@ -581,6 +596,119 @@ func waitForCSIDriver(cs clientset.Interface, driverName string) error {
 		}
 	}
 	return fmt.Errorf("gave up after waiting %v for CSIDriver %q", timeout, driverName)
+}
+
+// logCSIDriverRegistrationFailureState logs a small, fixed set of status fields that
+// help explain why the mock CSI driver did not register on the node. It runs only after
+// the registration wait has already failed and never changes the outcome of the test:
+// all errors are logged instead of returned, so the caller still reports the original
+// registration failure.
+//
+// It has to run here, before the ginkgo.DeferCleanup registered by PrepareTest deletes
+// the driver namespace. It intentionally does not re-read anything that is already
+// streamed per test, namely the driver container logs and the per-container reasons
+// written to pod-event.log by utils.StartPodLogs, nor the kubelet logs gathered by the
+// job itself.
+//
+// There is some deliberate overlap with the namespace and node dumps that
+// framework.Framework.DeleteNamespace triggers on failure: those run minutes later,
+// during cleanup, when the state that caused the timeout may already have changed, they
+// are spread over a namespace dump and a node dump that is skipped on large clusters,
+// and they never report container exit codes, previous container state or any CSINode
+// content. Logging these few fields at the moment the wait gave up keeps the evidence
+// that distinguishes a mock pod that never started from a registrar that started but
+// did not register in the failure output itself.
+//
+// Only status fields are logged: never container messages, logs, pod specs or whole
+// objects.
+func logCSIDriverRegistrationFailureState(ctx context.Context, cs clientset.Interface, driverNamespace *v1.Namespace, nodeName, driverName string) {
+	// The reads are bounded so that diagnostics cannot noticeably delay an already
+	// failing test. Cancellation of the spec context is ignored on purpose, following
+	// the precedent of the embedded mock driver cleanup, because the diagnostics are
+	// most useful exactly when the spec was interrupted.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), csiMockRegistrationDiagnosticsTimeout)
+	defer cancel()
+
+	if driverNamespace != nil {
+		logCSIMockDriverPodStatus(ctx, cs, driverNamespace.Name)
+	}
+	logCSINodeDrivers(ctx, cs, nodeName, driverName)
+}
+
+// logCSIMockDriverPodStatus logs the phase of the mock driver pod and the state of each
+// of its containers.
+func logCSIMockDriverPodStatus(ctx context.Context, cs clientset.Interface, namespace string) {
+	pod, err := cs.CoreV1().Pods(namespace).Get(ctx, csiMockDriverPodName, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		framework.Logf("Registration diagnostics: pod %s/%s does not exist", namespace, csiMockDriverPodName)
+		return
+	case err != nil:
+		framework.Logf("Registration diagnostics: cannot get pod %s/%s: %v", namespace, csiMockDriverPodName, err)
+		return
+	}
+
+	framework.Logf("Registration diagnostics: pod %s/%s on node %q is in phase %q (startTime: %s)",
+		namespace, pod.Name, pod.Spec.NodeName, pod.Status.Phase, formatMetaTime(pod.Status.StartTime))
+	for _, status := range pod.Status.ContainerStatuses {
+		framework.Logf("Registration diagnostics: pod %s/%s container %q: ready=%t, restartCount=%d, state=%s, lastState=%s",
+			namespace, pod.Name, status.Name, status.Ready, status.RestartCount,
+			formatContainerState(status.State), formatContainerState(status.LastTerminationState))
+	}
+}
+
+// formatContainerState renders only the reason, exit code and timestamps of a container
+// state. Container messages are left out on purpose because they can contain arbitrary
+// output of the container.
+func formatContainerState(state v1.ContainerState) string {
+	switch {
+	case state.Waiting != nil:
+		return fmt.Sprintf("waiting(reason: %q)", state.Waiting.Reason)
+	case state.Running != nil:
+		return fmt.Sprintf("running(startedAt: %s)", formatMetaTime(&state.Running.StartedAt))
+	case state.Terminated != nil:
+		return fmt.Sprintf("terminated(reason: %q, exitCode: %d, signal: %d, startedAt: %s, finishedAt: %s)",
+			state.Terminated.Reason, state.Terminated.ExitCode, state.Terminated.Signal,
+			formatMetaTime(&state.Terminated.StartedAt), formatMetaTime(&state.Terminated.FinishedAt))
+	default:
+		return "<none>"
+	}
+}
+
+func formatMetaTime(t *metav1.Time) string {
+	if t == nil || t.IsZero() {
+		return "<none>"
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// logCSINodeDrivers logs whether the CSINode object of the targeted node reports the
+// driver under test, together with the names of the drivers it does report.
+func logCSINodeDrivers(ctx context.Context, cs clientset.Interface, nodeName, driverName string) {
+	csiNode, err := cs.StorageV1().CSINodes().Get(ctx, nodeName, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		framework.Logf("Registration diagnostics: CSINode %q does not exist", nodeName)
+		return
+	case err != nil:
+		framework.Logf("Registration diagnostics: cannot get CSINode %q: %v", nodeName, err)
+		return
+	}
+
+	registered := false
+	names := make([]string, 0, len(csiNode.Spec.Drivers))
+	for _, driver := range csiNode.Spec.Drivers {
+		names = append(names, driver.Name)
+		if driver.Name == driverName {
+			registered = true
+		}
+	}
+	reported := "<none>"
+	if len(names) > 0 {
+		reported = strings.Join(names, ", ")
+	}
+	framework.Logf("Registration diagnostics: CSINode %q reports driver %q: %t (drivers reported: %s)",
+		nodeName, driverName, registered, reported)
 }
 
 func destroyCSIDriver(cs clientset.Interface, driverName string) {
