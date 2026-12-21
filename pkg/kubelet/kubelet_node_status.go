@@ -130,6 +130,7 @@ func (kl *Kubelet) tryRegisterWithAPIServer(ctx context.Context, node *v1.Node) 
 	// Edge case: the node was previously registered; reconcile
 	// the value of the controller-managed attach-detach
 	// annotation.
+<<<<<<< HEAD
 	requiresUpdate := kl.reconcileCMADAnnotationWithExistingNode(logger, node, existingNode)
 	requiresUpdate = kl.updateDefaultLabels(node, existingNode) || requiresUpdate
 	requiresUpdate = kl.reconcileExtendedResource(logger, node, existingNode) || requiresUpdate
@@ -138,6 +139,9 @@ func (kl *Kubelet) tryRegisterWithAPIServer(ctx context.Context, node *v1.Node) 
 		requiresUpdate = kl.addManagementNodeCapacity(node, existingNode) || requiresUpdate
 	}
 	requiresUpdate = kl.reconcileSharedCPUsNodeCapacity(node, existingNode) || requiresUpdate
+=======
+	requiresUpdate := kl.reconcileInitialNodeWithExistingNode(logger, node, existingNode)
+>>>>>>> v1.36.8
 	if requiresUpdate {
 		if _, _, err := nodeutil.PatchNodeStatus(kl.kubeClient.CoreV1(), types.NodeName(kl.nodeName), originalNode, existingNode); err != nil {
 			logger.Error(err, "Unable to reconcile node with API server,error updating node", "node", klog.KObj(node))
@@ -148,6 +152,7 @@ func (kl *Kubelet) tryRegisterWithAPIServer(ctx context.Context, node *v1.Node) 
 	return true
 }
 
+<<<<<<< HEAD
 // addManagementNodeCapacity adds the managednode capacity to the node
 func (kl *Kubelet) addManagementNodeCapacity(initialNode, existingNode *v1.Node) bool {
 	updateDefaultResources(initialNode, existingNode)
@@ -184,6 +189,16 @@ func (kl *Kubelet) reconcileSharedCPUsNodeCapacity(initialNode, existingNode *v1
 	}
 	existingNode.Status.Capacity[sharedCPUsResourceName] = *q
 	return true
+=======
+// reconcileInitialNodeWithExistingNode reconciles the initial node with the existing node,
+// returning a boolean indicating whether the existing node must be updated.
+func (kl *Kubelet) reconcileInitialNodeWithExistingNode(logger klog.Logger, initialNode, existingNode *v1.Node) bool {
+	requiresUpdate := kl.reconcileCMADAnnotationWithExistingNode(logger, initialNode, existingNode)
+	requiresUpdate = kl.updateDefaultLabels(initialNode, existingNode) || requiresUpdate
+	requiresUpdate = kl.reconcileExtendedResource(logger, initialNode, existingNode) || requiresUpdate
+	requiresUpdate = kl.reconcileHugePageResource(logger, initialNode, existingNode) || requiresUpdate
+	return requiresUpdate
+>>>>>>> v1.36.8
 }
 
 // reconcileHugePageResource will update huge page capacity for each page size and remove huge page sizes no longer supported
@@ -237,7 +252,7 @@ func (kl *Kubelet) reconcileHugePageResource(logger klog.Logger, initialNode, ex
 func (kl *Kubelet) reconcileExtendedResource(logger klog.Logger, initialNode, node *v1.Node) bool {
 	requiresUpdate := updateDefaultResources(initialNode, node)
 	// Check with the device manager to see if node has been recreated, in which case extended resources should be zeroed until they are available
-	if kl.containerManager.ShouldResetExtendedResourceCapacity() {
+	if kl.containerManager != nil && kl.containerManager.ShouldResetExtendedResourceCapacity() {
 		for k := range node.Status.Capacity {
 			if v1helper.IsExtendedResourceName(k) {
 				logger.Info("Zero out resource capacity in existing node", "resourceName", k, "node", klog.KObj(node))
