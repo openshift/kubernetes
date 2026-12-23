@@ -121,6 +121,12 @@
     lockToDefault: false
     preRelease: Alpha
     version: "1.32"
+- name: CertificateSigningRequestMLDSA
+  versionedSpecs:
+  - default: false
+    lockToDefault: false
+    preRelease: Beta
+    version: "1.37"
 - name: ChangeContainerStatusOnKubeletRestart
   versionedSpecs:
   - default: true
@@ -1514,6 +1520,12 @@
     lockToDefault: false
     preRelease: Alpha
     version: "1.23"
+  - default: false
+    lockToDefault: false
+    preRelease: Beta
+    version: "1.37"
+- name: PodCertificateMLDSA
+  versionedSpecs:
   - default: false
     lockToDefault: false
     preRelease: Beta
