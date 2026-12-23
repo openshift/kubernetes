@@ -1529,12 +1529,7 @@
   - default: false
     lockToDefault: false
     preRelease: Beta
-    version: "1.38"
-  - default: true
-    lockToDefault: false
-    preRelease: Beta
-    version: "1.38"
-    minCompatibilityVersion: "1.38"
+    version: "1.37"
 - name: PodCertificateRequest
   versionedSpecs:
   - default: false
